@@ -210,6 +210,7 @@ INSTALLED_APPS = [
     "apps.viajes.apps.ViajesConfig",
     "apps.tarifas.apps.TarifasConfig",
     "apps.seguimiento.apps.SeguimientoConfig",
+    "apps.viajes_programados.apps.ViajesProgramadosConfig",
 ]
 
 

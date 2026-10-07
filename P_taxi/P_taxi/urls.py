@@ -4,8 +4,8 @@ URL configuration for P_taxi project.
 
 from django.conf import settings
 from django.conf.urls.static import static
-from django.contrib import admin
-from django.urls import include, path
+from django.contrib import admin # pyright: ignore[reportMissingModuleSource]
+from django.urls import include, path # pyright: ignore[reportMissingModuleSource]
 
 
 urlpatterns = [
@@ -15,10 +15,10 @@ urlpatterns = [
     path("api/", include("App_taxi.api.urls")),
 
     # API móvil Zenda
-    path(
-        "api/v1/",
-        include("apps.urls"),
+    path("api/v1/", include("apps.urls"),
     ),
+    path("api/v1/viajes-programados/", include("apps.viajes_programados.urls"),
+),
 ]
 
 

@@ -9,11 +9,13 @@ from math import (
     sqrt,
 )
 
-from django.db.models import (
+from django.db.models import ( # pyright: ignore[reportMissingModuleSource]
     Avg,
     Count,
 )
-from rest_framework import serializers
+
+from .serializers import obtener_foto_perfil_url
+from rest_framework import serializers # pyright: ignore[reportMissingImports]
 
 from App_taxi.models import (
     AsignacionVehiculo,
@@ -144,11 +146,17 @@ class OfertaViajeSerializer(
                 ),
             }
 
+        request = self.context.get("request")
+
         return {
             "id": conductor.id,
             "nombre": conductor.nombre,
             "apellido": conductor.apellido,
-            "calificacion": (
+            "foto_perfil_url": obtener_foto_perfil_url(
+                conductor.usuario,
+                request,
+            ),
+                    "calificacion": (
                 round(float(promedio), 2)
                 if promedio is not None
                 else 0
