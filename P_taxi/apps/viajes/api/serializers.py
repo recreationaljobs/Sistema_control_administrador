@@ -1,8 +1,8 @@
 """Serializadores de viajes."""
 
-from rest_framework import serializers
-from django.conf import settings
-from django.utils import timezone
+from rest_framework import serializers # pyright: ignore[reportMissingImports]
+from django.conf import settings # pyright: ignore[reportMissingModuleSource]
+from django.utils import timezone # pyright: ignore[reportMissingModuleSource]
 
 from apps.flota.models import TipoVehiculo
 from apps.pasajeros.models import Pasajero
@@ -13,7 +13,7 @@ from ..models import (
     Viaje,
 )
 from ..services import solicitar_viaje
-from django.db.models import (
+from django.db.models import ( # pyright: ignore[reportMissingModuleSource]
     Avg,
     Count,
 )

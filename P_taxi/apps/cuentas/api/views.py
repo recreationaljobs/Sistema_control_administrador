@@ -148,8 +148,20 @@ class ActivarConductorView(APIView):
         )
 
 class RegistroConductorView(APIView):
-    permission_classes = [AllowAny]
-    throttle_classes = [AnonRateThrottle]
+    permission_classes = [
+        AllowAny,
+    ]
+
+    authentication_classes = []
+
+    throttle_classes = [
+        AnonRateThrottle,
+    ]
+
+    parser_classes = [
+        MultiPartParser,
+        FormParser,
+    ]
 
     def post(self, request):
         serializer = RegistroConductorSerializer(
@@ -162,10 +174,11 @@ class RegistroConductorView(APIView):
 
         try:
             with transaction.atomic():
-                # 1. Crear usuario, conductor y vehículo.
+                # 1. Crear usuario, conductor,
+                # vehículo y fotografías.
                 conductor = serializer.save()
 
-                # 2. Aprobar inmediatamente todo el registro.
+                # 2. Aprobar automáticamente.
                 conductor, vehiculo, asignacion = (
                     aprobar_conductor_completo(
                         conductor.id
@@ -195,7 +208,8 @@ class RegistroConductorView(APIView):
                 "mensaje": (
                     "Cuenta creada correctamente. "
                     "El conductor y su vehículo "
-                    "han sido aprobados y ya pueden trabajar."
+                    "han sido registrados y ya "
+                    "pueden trabajar."
                 ),
                 "token": token.key,
 
@@ -214,42 +228,63 @@ class RegistroConductorView(APIView):
 
                 "conductor": {
                     "id": conductor.id,
-                    "sucursal_id": conductor.sucursal_id,
-                    "activo": conductor.activo,
+                    "sucursal_id":
+                        conductor.sucursal_id,
+                    "activo":
+                        conductor.activo,
                     "estado_verificacion": (
-                        conductor.estado_verificacion
+                        conductor
+                        .estado_verificacion
                     ),
                 },
 
                 "vehiculo": {
                     "id": vehiculo.id,
                     "tipo_vehiculo_id": (
-                        vehiculo.tipo_vehiculo_id
+                        vehiculo
+                        .tipo_vehiculo_id
                     ),
-                    "numero": vehiculo.numero,
-                    "placa": vehiculo.placa,
-                    "marca": vehiculo.marca,
-                    "modelo": vehiculo.modelo,
-                    "anio": vehiculo.anio,
-                    "color": vehiculo.color,
+                    "numero":
+                        vehiculo.numero,
+                    "placa":
+                        vehiculo.placa,
+                    "marca":
+                        vehiculo.marca,
+                    "modelo":
+                        vehiculo.modelo,
+                    "anio":
+                        vehiculo.anio,
+                    "color":
+                        vehiculo.color,
                     "estado_verificacion": (
-                        vehiculo.estado_verificacion
+                        vehiculo
+                        .estado_verificacion
                     ),
                     "estado": (
                         vehiculo.estado.codigo
                         if vehiculo.estado
                         else None
                     ),
+
+                    "fotos_verificacion": (
+                        vehiculo
+                        .fotos_verificacion
+                        .count()
+                    ),
                 },
 
                 "asignacion": {
-                    "id": asignacion.id,
-                    "activa": asignacion.activa,
+                    "id":
+                        asignacion.id,
+                    "activa":
+                        asignacion.activa,
                     "vehiculo_id": (
-                        asignacion.vehiculo_id
+                        asignacion
+                        .vehiculo_id
                     ),
                     "conductor_id": (
-                        asignacion.conductor_id
+                        asignacion
+                        .conductor_id
                     ),
                 },
             },

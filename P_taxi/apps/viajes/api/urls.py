@@ -35,6 +35,7 @@ from .views import (
     MiViajeActivoView,
     SolicitarViajeView,
     ViajesDisponiblesConductorView,
+    ResumenConductorView,
 )
 
 
@@ -150,5 +151,10 @@ urlpatterns = [
     "<uuid:viaje_id>/actualizar-precio/",
     ActualizarPrecioViajePasajeroView.as_view(),
     name="actualizar-precio-viaje",
-),
+    ),
+    path(
+    "conductor/resumen/",
+    ResumenConductorView.as_view(),
+    name="resumen-conductor",
+    ),
 ]

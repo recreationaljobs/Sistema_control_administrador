@@ -21,7 +21,7 @@ from App_taxi.models import (
     Usuario,
     Vehiculo,
 )
-from apps.flota.models import TipoVehiculo
+from apps.flota.models import FotoVehiculo, TipoVehiculo
 
 from ..models import InvitacionConductor
 
@@ -436,138 +436,583 @@ class RegistroVehiculoConductorSerializer(
         return placa
 
 
-class RegistroConductorSerializer(serializers.Serializer):
-    nombre = serializers.CharField(max_length=100)
-    apellido = serializers.CharField(max_length=100)
-    telefono = serializers.CharField(max_length=20)
-    cedula = serializers.CharField(max_length=30)
-    email = serializers.EmailField(required=False, allow_blank=True)
+class RegistroConductorSerializer(
+    serializers.Serializer
+):
+    nombre = serializers.CharField(
+        max_length=100,
+    )
+
+    apellido = serializers.CharField(
+        max_length=100,
+    )
+
+    telefono = serializers.CharField(
+        max_length=20,
+    )
+
+    cedula = serializers.CharField(
+        max_length=30,
+    )
+
+    email = serializers.EmailField(
+        required=False,
+        allow_blank=True,
+    )
+
     password = serializers.CharField(
         write_only=True,
         min_length=8,
-        style={"input_type": "password"},
+        trim_whitespace=False,
+        style={
+            "input_type": "password",
+        },
     )
-    confirmar_password = serializers.CharField(
-        write_only=True,
-        min_length=8,
-        style={"input_type": "password"},
-    )
-    vehiculo = RegistroVehiculoConductorSerializer()
 
-    def validate_telefono(self, telefono):
+    confirmar_password = (
+        serializers.CharField(
+            write_only=True,
+            min_length=8,
+            trim_whitespace=False,
+            style={
+                "input_type": "password",
+            },
+        )
+    )
+
+    # Se recibe como JSON dentro del multipart.
+    vehiculo = serializers.JSONField()
+
+    # =====================================================
+    # FOTOS OBLIGATORIAS DEL VEHÍCULO
+    # =====================================================
+
+    foto_frontal = serializers.ImageField(
+        required=True,
+        allow_empty_file=False,
+    )
+
+    foto_trasera = serializers.ImageField(
+        required=True,
+        allow_empty_file=False,
+    )
+
+    foto_lateral_izquierdo = (
+        serializers.ImageField(
+            required=True,
+            allow_empty_file=False,
+        )
+    )
+
+    foto_lateral_derecho = (
+        serializers.ImageField(
+            required=True,
+            allow_empty_file=False,
+        )
+    )
+
+    foto_interior = serializers.ImageField(
+        required=True,
+        allow_empty_file=False,
+    )
+
+    foto_placa = serializers.ImageField(
+        required=True,
+        allow_empty_file=False,
+    )
+
+    # =====================================================
+    # VALIDACIÓN TELÉFONO
+    # =====================================================
+
+    def validate_telefono(
+        self,
+        telefono,
+    ):
         telefono = telefono.strip()
 
-        if Usuario.objects.filter(username=telefono).exists():
+        if Usuario.objects.filter(
+            username=telefono
+        ).exists():
             raise serializers.ValidationError(
-                "Ya existe una cuenta registrada con este teléfono."
+                "Ya existe una cuenta registrada "
+                "con este teléfono."
             )
 
-        if Conductor.objects.filter(telefono=telefono).exists():
+        if Conductor.objects.filter(
+            telefono=telefono
+        ).exists():
             raise serializers.ValidationError(
-                "Este conductor ya existe en el sistema. Debe activar su cuenta mediante una invitación."
+                "Este conductor ya existe en el "
+                "sistema. Debe activar su cuenta "
+                "mediante una invitación."
             )
 
         return telefono
 
-    def validate_cedula(self, cedula):
+    # =====================================================
+    # VALIDACIÓN CÉDULA
+    # =====================================================
+
+    def validate_cedula(
+        self,
+        cedula,
+    ):
         cedula = cedula.strip()
 
-        if Conductor.objects.filter(cedula__iexact=cedula).exists():
+        if Conductor.objects.filter(
+            cedula__iexact=cedula
+        ).exists():
             raise serializers.ValidationError(
-                "Esta cédula ya pertenece a un conductor registrado."
+                "Esta cédula ya pertenece a un "
+                "conductor registrado."
             )
 
         return cedula
 
-    def validate(self, datos):
-        password = datos.get("password")
-        confirmar_password = datos.get("confirmar_password")
+    # =====================================================
+    # VALIDACIÓN VEHÍCULO
+    # =====================================================
 
-        if password != confirmar_password:
-            raise serializers.ValidationError({
-                "confirmar_password": "Las contraseñas no coinciden."
-            })
+    def validate_vehiculo(
+        self,
+        value,
+    ):
+        serializer = (
+            RegistroVehiculoConductorSerializer(
+                data=value
+            )
+        )
 
-        validate_password(password)
+        serializer.is_valid(
+            raise_exception=True
+        )
+
+        return serializer.validated_data
+
+    # =====================================================
+    # VALIDACIÓN DE IMÁGENES
+    # =====================================================
+
+    def _validar_imagen_vehiculo(
+        self,
+        imagen,
+    ):
+        # Máximo 5 MB por fotografía.
+        max_size = 5 * 1024 * 1024
+
+        if imagen.size > max_size:
+            raise serializers.ValidationError(
+                "La imagen no puede superar "
+                "los 5 MB."
+            )
+
+        tipos_permitidos = {
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+        }
+
+        content_type = getattr(
+            imagen,
+            "content_type",
+            "",
+        )
+
+        if (
+            content_type
+            not in tipos_permitidos
+        ):
+            raise serializers.ValidationError(
+                "Formato no permitido. "
+                "Usa JPG, PNG o WEBP."
+            )
+
+        return imagen
+
+    def validate_foto_frontal(
+        self,
+        value,
+    ):
+        return (
+            self._validar_imagen_vehiculo(
+                value
+            )
+        )
+
+    def validate_foto_trasera(
+        self,
+        value,
+    ):
+        return (
+            self._validar_imagen_vehiculo(
+                value
+            )
+        )
+
+    def validate_foto_lateral_izquierdo(
+        self,
+        value,
+    ):
+        return (
+            self._validar_imagen_vehiculo(
+                value
+            )
+        )
+
+    def validate_foto_lateral_derecho(
+        self,
+        value,
+    ):
+        return (
+            self._validar_imagen_vehiculo(
+                value
+            )
+        )
+
+    def validate_foto_interior(
+        self,
+        value,
+    ):
+        return (
+            self._validar_imagen_vehiculo(
+                value
+            )
+        )
+
+    def validate_foto_placa(
+        self,
+        value,
+    ):
+        return (
+            self._validar_imagen_vehiculo(
+                value
+            )
+        )
+
+    # =====================================================
+    # VALIDACIÓN GENERAL
+    # =====================================================
+
+    def validate(
+        self,
+        datos,
+    ):
+        password = datos.get(
+            "password"
+        )
+
+        confirmar_password = datos.get(
+            "confirmar_password"
+        )
+
+        if (
+            password
+            != confirmar_password
+        ):
+            raise serializers.ValidationError(
+                {
+                    "confirmar_password": (
+                        "Las contraseñas "
+                        "no coinciden."
+                    )
+                }
+            )
+
+        try:
+            validate_password(
+                password
+            )
+        except DjangoValidationError as error:
+            raise serializers.ValidationError(
+                {
+                    "password": list(
+                        error.messages
+                    )
+                }
+            )
 
         return datos
 
+    # =====================================================
+    # CREACIÓN
+    # =====================================================
+
     @transaction.atomic
-    def create(self, validated_data):
-        validated_data.pop("confirmar_password")
-
-        password = validated_data.pop("password")
-        email = validated_data.pop("email", "")
-        vehiculo_data = validated_data.pop("vehiculo")
-        telefono = validated_data["telefono"]
-
-        rol_taxista = Rol.objects.get(codigo="taxista")
-
-        usuario = Usuario.objects.create_user(
-        username=telefono,
-        password=password,
-        first_name=validated_data["nombre"],
-        last_name=validated_data["apellido"],
-        email=email,
-        telefono=telefono,
-        rol=rol_taxista,
-        sucursal=None,
-        is_active=True,
-        origen_registro="zenda_mobile",
+    def create(
+        self,
+        validated_data,
+    ):
+        validated_data.pop(
+            "confirmar_password"
         )
 
-        conductor = Conductor.objects.create(
-        usuario=usuario,
-        sucursal=None,
-        nombre=validated_data["nombre"],
-        apellido=validated_data["apellido"],
-        telefono=telefono,
-        cedula=validated_data["cedula"],
-        estado_verificacion="pendiente",
-        activo=False,
-        origen_registro="zenda_mobile",
-        habilitado_zenda=True,
+        password = (
+            validated_data.pop(
+                "password"
+            )
         )
 
-        tipo_vehiculo = vehiculo_data.pop(
-            "tipo_vehiculo"
-        )
-        placa = vehiculo_data["placa"]
-
-        vehiculo = Vehiculo.objects.create(
-            sucursal=conductor.sucursal,
-            estado=None,
-            tipo_vehiculo=tipo_vehiculo,
-            tipo_propiedad="conductor",
-            propietario_conductor=conductor,
-            estado_verificacion="pendiente",
-            motivo_rechazo="",
-            numero=placa,
-            placa=placa,
-            marca=vehiculo_data["marca"],
-            modelo=vehiculo_data["modelo"],
-            anio=vehiculo_data["anio"],
-            color=vehiculo_data.get("color", ""),
-            numero_motor=vehiculo_data.get(
-                "numero_motor",
-                "",
-            ),
-            numero_chasis=vehiculo_data.get(
-                "numero_chasis",
-                "",
-            ),
-            tipo_combustible=vehiculo_data.get(
-                "tipo_combustible",
-                "",
-            ),
-            kilometraje_actual=vehiculo_data.get(
-                "kilometraje_actual",
-                0,
-            ),
-            origen_registro="zenda_mobile",
+        email = validated_data.pop(
+            "email",
+            "",
         )
 
-        conductor.vehiculo_registrado = vehiculo
+        vehiculo_data = (
+            validated_data.pop(
+                "vehiculo"
+            )
+        )
+
+        # =================================================
+        # EXTRAER FOTOS
+        # =================================================
+
+        foto_frontal = (
+            validated_data.pop(
+                "foto_frontal"
+            )
+        )
+
+        foto_trasera = (
+            validated_data.pop(
+                "foto_trasera"
+            )
+        )
+
+        foto_lateral_izquierdo = (
+            validated_data.pop(
+                "foto_lateral_izquierdo"
+            )
+        )
+
+        foto_lateral_derecho = (
+            validated_data.pop(
+                "foto_lateral_derecho"
+            )
+        )
+
+        foto_interior = (
+            validated_data.pop(
+                "foto_interior"
+            )
+        )
+
+        foto_placa = (
+            validated_data.pop(
+                "foto_placa"
+            )
+        )
+
+        telefono = validated_data[
+            "telefono"
+        ]
+
+        # =================================================
+        # ROL
+        # =================================================
+
+        try:
+            rol_taxista = Rol.objects.get(
+                codigo="taxista",
+                activo=True,
+            )
+        except Rol.DoesNotExist:
+            raise serializers.ValidationError(
+                {
+                    "detail": (
+                        "El rol taxista no está "
+                        "configurado en el sistema."
+                    )
+                }
+            )
+
+        # =================================================
+        # USUARIO
+        # =================================================
+
+        usuario = (
+            Usuario.objects.create_user(
+                username=telefono,
+                password=password,
+                first_name=(
+                    validated_data[
+                        "nombre"
+                    ]
+                ),
+                last_name=(
+                    validated_data[
+                        "apellido"
+                    ]
+                ),
+                email=email,
+                telefono=telefono,
+                rol=rol_taxista,
+                sucursal=None,
+                is_active=True,
+                origen_registro=(
+                    "zenda_mobile"
+                ),
+            )
+        )
+
+        # =================================================
+        # CONDUCTOR
+        # =================================================
+
+        conductor = (
+            Conductor.objects.create(
+                usuario=usuario,
+                sucursal=None,
+                nombre=validated_data[
+                    "nombre"
+                ],
+                apellido=validated_data[
+                    "apellido"
+                ],
+                telefono=telefono,
+                cedula=validated_data[
+                    "cedula"
+                ],
+                estado_verificacion=(
+                    "pendiente"
+                ),
+                activo=False,
+                origen_registro=(
+                    "zenda_mobile"
+                ),
+                habilitado_zenda=True,
+            )
+        )
+
+        # =================================================
+        # VEHÍCULO
+        # =================================================
+
+        tipo_vehiculo = (
+            vehiculo_data.pop(
+                "tipo_vehiculo"
+            )
+        )
+
+        placa = vehiculo_data[
+            "placa"
+        ]
+
+        vehiculo = (
+            Vehiculo.objects.create(
+                sucursal=(
+                    conductor.sucursal
+                ),
+                estado=None,
+                tipo_vehiculo=(
+                    tipo_vehiculo
+                ),
+                tipo_propiedad=(
+                    "conductor"
+                ),
+                propietario_conductor=(
+                    conductor
+                ),
+                estado_verificacion=(
+                    "pendiente"
+                ),
+                motivo_rechazo="",
+                numero=placa,
+                placa=placa,
+                marca=vehiculo_data[
+                    "marca"
+                ],
+                modelo=vehiculo_data[
+                    "modelo"
+                ],
+                anio=vehiculo_data[
+                    "anio"
+                ],
+                color=vehiculo_data.get(
+                    "color",
+                    "",
+                ),
+                numero_motor=(
+                    vehiculo_data.get(
+                        "numero_motor",
+                        "",
+                    )
+                ),
+                numero_chasis=(
+                    vehiculo_data.get(
+                        "numero_chasis",
+                        "",
+                    )
+                ),
+                tipo_combustible=(
+                    vehiculo_data.get(
+                        "tipo_combustible",
+                        "",
+                    )
+                ),
+                kilometraje_actual=(
+                    vehiculo_data.get(
+                        "kilometraje_actual",
+                        0,
+                    )
+                ),
+                origen_registro=(
+                    "zenda_mobile"
+                ),
+            )
+        )
+
+        # =================================================
+        # FOTOS DE VERIFICACIÓN
+        # =================================================
+
+        fotos = [
+            (
+                FotoVehiculo
+                .TIPO_FRONTAL,
+                foto_frontal,
+            ),
+            (
+                FotoVehiculo
+                .TIPO_TRASERA,
+                foto_trasera,
+            ),
+            (
+                FotoVehiculo
+                .TIPO_LATERAL_IZQUIERDO,
+                foto_lateral_izquierdo,
+            ),
+            (
+                FotoVehiculo
+                .TIPO_LATERAL_DERECHO,
+                foto_lateral_derecho,
+            ),
+            (
+                FotoVehiculo
+                .TIPO_INTERIOR,
+                foto_interior,
+            ),
+            (
+                FotoVehiculo
+                .TIPO_PLACA,
+                foto_placa,
+            ),
+        ]
+
+        for tipo, imagen in fotos:
+            FotoVehiculo.objects.create(
+                vehiculo=vehiculo,
+                tipo=tipo,
+                imagen=imagen,
+            )
+
+        # Lo utiliza RegistroConductorView
+        # para aprobar automáticamente
+        # conductor + vehículo.
+        conductor.vehiculo_registrado = (
+            vehiculo
+        )
 
         return conductor
 

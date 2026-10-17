@@ -21,6 +21,11 @@ from decimal import (
     Decimal,
     ROUND_HALF_UP,
 )
+
+from ..models import (
+    CalificacionViaje,
+    Viaje,
+)
 from apps.tarifas.services import (
     calcular_distancia_haversine,
 )
@@ -831,6 +836,87 @@ class LiberarViajeConductorView(
                 "viaje": ViajeSerializer(
                     viaje
                 ).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class ResumenConductorView(APIView):
+    permission_classes = [
+        IsAuthenticated,
+    ]
+
+    def get(self, request):
+        conductor = (
+            Conductor.objects
+            .select_related("usuario")
+            .filter(
+                usuario=request.user,
+            )
+            .first()
+        )
+
+        if not conductor:
+            return Response(
+                {
+                    "detail": (
+                        "La cuenta autenticada no tiene "
+                        "un perfil de conductor."
+                    )
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        resumen_calificacion = (
+            CalificacionViaje.objects
+            .filter(
+                usuario_evaluado_id=conductor.usuario_id,
+                tipo=(
+                    CalificacionViaje
+                    .PASAJERO_A_CONDUCTOR
+                ),
+            )
+            .aggregate(
+                promedio=Avg("puntuacion"),
+                total=Count("id"),
+            )
+        )
+
+        promedio = resumen_calificacion.get(
+            "promedio"
+        )
+
+        total_calificaciones = (
+            resumen_calificacion.get("total")
+            or 0
+        )
+
+        viajes_completados = (
+            Viaje.objects
+            .filter(
+                conductor=conductor,
+                estado="completado",
+            )
+            .count()
+        )
+
+        return Response(
+            {
+                "conductor_id": conductor.id,
+                "calificacion": (
+                    round(
+                        float(promedio),
+                        2,
+                    )
+                    if promedio is not None
+                    else 0
+                ),
+                "total_calificaciones": (
+                    total_calificaciones
+                ),
+                "viajes_completados": (
+                    viajes_completados
+                ),
             },
             status=status.HTTP_200_OK,
         )

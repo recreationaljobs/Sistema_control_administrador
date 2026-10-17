@@ -68,4 +68,92 @@ class TipoVehiculo(models.Model):
 
     def __str__(self):
         return self.nombre
+    
+class FotoVehiculo(models.Model):
+    TIPO_FRONTAL = "frontal"
+    TIPO_TRASERA = "trasera"
+    TIPO_LATERAL_IZQUIERDO = (
+        "lateral_izquierdo"
+    )
+    TIPO_LATERAL_DERECHO = (
+        "lateral_derecho"
+    )
+    TIPO_INTERIOR = "interior"
+    TIPO_PLACA = "placa"
 
+    TIPOS = [
+        (
+            TIPO_FRONTAL,
+            "Vista frontal",
+        ),
+        (
+            TIPO_TRASERA,
+            "Vista trasera",
+        ),
+        (
+            TIPO_LATERAL_IZQUIERDO,
+            "Lateral izquierdo",
+        ),
+        (
+            TIPO_LATERAL_DERECHO,
+            "Lateral derecho",
+        ),
+        (
+            TIPO_INTERIOR,
+            "Interior",
+        ),
+        (
+            TIPO_PLACA,
+            "Placa",
+        ),
+    ]
+
+    vehiculo = models.ForeignKey(
+        "App_taxi.Vehiculo",
+        on_delete=models.CASCADE,
+        related_name="fotos_verificacion",
+    )
+
+    tipo = models.CharField(
+        max_length=30,
+        choices=TIPOS,
+    )
+
+    imagen = models.ImageField(
+        upload_to=(
+            "vehiculos/verificacion/"
+        ),
+    )
+
+    fecha_registro = (
+        models.DateTimeField(
+            auto_now_add=True,
+        )
+    )
+
+    class Meta:
+        verbose_name = (
+            "Foto de vehículo"
+        )
+        verbose_name_plural = (
+            "Fotos de vehículos"
+        )
+
+        constraints = [
+            models.UniqueConstraint(
+                fields=[
+                    "vehiculo",
+                    "tipo",
+                ],
+                name=(
+                    "unique_foto_tipo_"
+                    "vehiculo"
+                ),
+            ),
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.vehiculo.placa} - "
+            f"{self.get_tipo_display()}"
+        )

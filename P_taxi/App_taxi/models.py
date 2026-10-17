@@ -278,6 +278,8 @@ class Conductor(models.Model):
         ),
     )
 
+    
+
     class Meta:
         verbose_name = "Conductor"
         verbose_name_plural = "Conductores"

@@ -9,7 +9,10 @@ from App_taxi.models import (
     Vehiculo,
 )
 
-from ..models import TipoVehiculo
+from ..models import (
+    FotoVehiculo,
+    TipoVehiculo,
+)
 
 
 class TipoVehiculoSerializer(
@@ -112,6 +115,40 @@ class RegistroVehiculoPropioSerializer(
         )
     )
 
+    foto_frontal = serializers.ImageField(
+        required=True,
+        allow_empty_file=False,
+    )
+
+    foto_trasera = serializers.ImageField(
+        required=True,
+        allow_empty_file=False,
+    )
+
+    foto_lateral_izquierdo = (
+        serializers.ImageField(
+            required=True,
+            allow_empty_file=False,
+        )
+    )
+
+    foto_lateral_derecho = (
+        serializers.ImageField(
+            required=True,
+            allow_empty_file=False,
+        )
+    )
+
+    foto_interior = serializers.ImageField(
+        required=True,
+        allow_empty_file=False,
+    )
+
+    foto_placa = serializers.ImageField(
+        required=True,
+        allow_empty_file=False,
+    )
+
     def validate_placa(self, value):
         placa = (
             str(value)
@@ -135,8 +172,88 @@ class RegistroVehiculoPropioSerializer(
 
         return placa
 
+    def _validar_imagen(self, imagen):
+        max_size = 5 * 1024 * 1024
+
+        if imagen.size > max_size:
+            raise serializers.ValidationError(
+                "La imagen no puede superar "
+                "los 5 MB."
+            )
+
+        tipos_permitidos = {
+            "image/jpeg",
+            "image/png",
+            "image/webp",
+        }
+
+        content_type = getattr(
+            imagen,
+            "content_type",
+            "",
+        )
+
+        if content_type not in (
+            tipos_permitidos
+        ):
+            raise serializers.ValidationError(
+                "Formato no permitido. "
+                "Usa JPG, PNG o WEBP."
+            )
+
+        return imagen
+
+    def validate_foto_frontal(
+        self,
+        value,
+    ):
+        return self._validar_imagen(
+            value
+        )
+
+    def validate_foto_trasera(
+        self,
+        value,
+    ):
+        return self._validar_imagen(
+            value
+        )
+
+    def validate_foto_lateral_izquierdo(
+        self,
+        value,
+    ):
+        return self._validar_imagen(
+            value
+        )
+
+    def validate_foto_lateral_derecho(
+        self,
+        value,
+    ):
+        return self._validar_imagen(
+            value
+        )
+
+    def validate_foto_interior(
+        self,
+        value,
+    ):
+        return self._validar_imagen(
+            value
+        )
+
+    def validate_foto_placa(
+        self,
+        value,
+    ):
+        return self._validar_imagen(
+            value
+        )
+
     def validate(self, attrs):
         request = self.context.get("request")
+
         usuario = getattr(
             request,
             "user",
@@ -224,6 +341,34 @@ class RegistroVehiculoPropioSerializer(
             "tipo_vehiculo"
         )
 
+        foto_frontal = validated_data.pop(
+            "foto_frontal"
+        )
+
+        foto_trasera = validated_data.pop(
+            "foto_trasera"
+        )
+
+        foto_lateral_izquierdo = (
+            validated_data.pop(
+                "foto_lateral_izquierdo"
+            )
+        )
+
+        foto_lateral_derecho = (
+            validated_data.pop(
+                "foto_lateral_derecho"
+            )
+        )
+
+        foto_interior = validated_data.pop(
+            "foto_interior"
+        )
+
+        foto_placa = validated_data.pop(
+            "foto_placa"
+        )
+
         placa = validated_data["placa"]
 
         vehiculo = Vehiculo.objects.create(
@@ -264,5 +409,41 @@ class RegistroVehiculoPropioSerializer(
                 )
             ),
         )
+
+        fotos = [
+            (
+                FotoVehiculo.TIPO_FRONTAL,
+                foto_frontal,
+            ),
+            (
+                FotoVehiculo.TIPO_TRASERA,
+                foto_trasera,
+            ),
+            (
+                FotoVehiculo
+                .TIPO_LATERAL_IZQUIERDO,
+                foto_lateral_izquierdo,
+            ),
+            (
+                FotoVehiculo
+                .TIPO_LATERAL_DERECHO,
+                foto_lateral_derecho,
+            ),
+            (
+                FotoVehiculo.TIPO_INTERIOR,
+                foto_interior,
+            ),
+            (
+                FotoVehiculo.TIPO_PLACA,
+                foto_placa,
+            ),
+        ]
+
+        for tipo, imagen in fotos:
+            FotoVehiculo.objects.create(
+                vehiculo=vehiculo,
+                tipo=tipo,
+                imagen=imagen,
+            )
 
         return vehiculo
