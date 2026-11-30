@@ -51,9 +51,7 @@ class HistorialViajesView(ListAPIView):
         )
 
         rol_codigo = (
-            usuario.rol.codigo
-            if usuario.rol
-            else ""
+            usuario.modo_zenda_actual or ""
         )
 
         if rol_codigo == "pasajero":

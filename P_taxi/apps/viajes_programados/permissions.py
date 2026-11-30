@@ -3,62 +3,39 @@ from rest_framework.exceptions import (
     ValidationError,
 )
 
-from App_taxi.models import (
-    Conductor,
+from apps.cuentas.permissions_modos import (
+    obtener_conductor_zenda,
+    obtener_pasajero_zenda,
 )
 
-from apps.pasajeros.models import (
-    Pasajero,
-)
 
+# ==============================================
+# CONDUCTOR AUTENTICADO
+# ==============================================
 
 def obtener_conductor_autenticado(
     usuario,
 ):
-    conductor = (
-        Conductor.objects
-        .select_related(
-            "usuario",
-        )
-        .filter(
-            usuario=usuario,
-            activo=True,
-            estado_verificacion="aprobado",
-        )
-        .first()
+    return obtener_conductor_zenda(
+        usuario
     )
 
-    if not conductor:
-        raise PermissionDenied(
-            "Tu cuenta no tiene un conductor "
-            "activo y aprobado."
-        )
 
-    return conductor
-
+# ==============================================
+# PASAJERO AUTENTICADO
+# ==============================================
 
 def obtener_pasajero_autenticado(
     usuario,
 ):
-    pasajero = (
-        Pasajero.objects
-        .select_related(
-            "usuario",
-        )
-        .filter(
-            usuario=usuario,
-        )
-        .first()
+    return obtener_pasajero_zenda(
+        usuario
     )
 
-    if not pasajero:
-        raise PermissionDenied(
-            "Tu cuenta no tiene un perfil "
-            "de pasajero."
-        )
 
-    return pasajero
-
+# ==============================================
+# PROPIETARIO DEL VIAJE
+# ==============================================
 
 def validar_propietario_viaje(
     viaje,
@@ -71,6 +48,10 @@ def validar_propietario_viaje(
         )
 
 
+# ==============================================
+# PROPIETARIO DE LA RESERVA
+# ==============================================
+
 def validar_propietario_reserva(
     reserva,
     pasajero,
@@ -79,4 +60,22 @@ def validar_propietario_reserva(
         raise PermissionDenied(
             "Esta reserva no pertenece "
             "a tu cuenta."
+        )
+
+
+# ==============================================
+# IMPEDIR RESERVAR UN VIAJE PROPIO
+# ==============================================
+
+def validar_reserva_viaje_propio(
+    viaje,
+    pasajero,
+):
+    if (
+        viaje.conductor.usuario_id
+        == pasajero.usuario_id
+    ):
+        raise ValidationError(
+            "No puedes reservar asientos "
+            "en tu propio viaje programado."
         )

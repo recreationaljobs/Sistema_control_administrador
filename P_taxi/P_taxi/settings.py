@@ -285,8 +285,8 @@ DATABASES = {
                 "NO_ZERO_IN_DATE,ERROR_FOR_DIVISION_BY_ZERO'"
             ),
         },
-        "CONN_MAX_AGE": 60,
-        "CONN_HEALTH_CHECKS": True,
+       "CONN_MAX_AGE": 0 if DEBUG else 60,
+        "CONN_HEALTH_CHECKS": not DEBUG,
     }
 }
 

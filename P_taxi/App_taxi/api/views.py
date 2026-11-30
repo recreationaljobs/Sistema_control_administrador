@@ -513,28 +513,191 @@ class LoginView(APIView):
                 status=status.HTTP_403_FORBIDDEN,
             )
 
+
+                # ==========================================
+        # VALIDACIÓN DE ACCESO MÓVIL ZENDA
+        # ==========================================
+
+                # ==========================================
+        # VALIDACION DE ACCESO MOVIL ZENDA
+        # ==========================================
+
+        acceso_movil = "mobile_role" in request.data
+
+        if acceso_movil:
+
+            from apps.cuentas.services_modos import (
+                es_cuenta_zenda,
+                cambiar_modo_zenda,
+            )
+
+            from rest_framework.exceptions import (
+                ValidationError as DRFValidationError,
+                PermissionDenied as DRFPermissionDenied,
+            )
+
+            from django.core.exceptions import (
+                ValidationError as DjangoValidationError,
+            )
+
+            rol_solicitado = str(
+                request.data.get(
+                    "mobile_role",
+                    "",
+                )
+            ).strip().lower()
+
+            roles_moviles = {
+                "pasajero",
+                "taxista",
+            }
+
+            # ======================================
+            # VALIDAR CUENTA ZENDA
+            # ======================================
+
+            if not es_cuenta_zenda(user):
+                return Response(
+                    {
+                        "detail": (
+                            "Esta cuenta no está "
+                            "habilitada para utilizar "
+                            "Zenda."
+                        ),
+                    },
+
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            # ======================================
+            # RECUPERAR ULTIMO MODO
+            # ======================================
+
+            if rol_solicitado in (
+                "",
+                "automatico",
+            ):
+                rol_solicitado = (
+                    user.modo_zenda_actual
+                )
+
+            # ======================================
+            # VALIDAR MODO SOLICITADO
+            # ======================================
+
+            if rol_solicitado not in roles_moviles:
+                return Response(
+                    {
+                        "detail": (
+                            "Debes seleccionar pasajero "
+                            "o conductor."
+                        ),
+                    },
+
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            # ======================================
+            # CAMBIAR O RECUPERAR MODO
+            # ======================================
+
+            try:
+                user = cambiar_modo_zenda(
+                    usuario=user,
+                    modo=rol_solicitado,
+                )
+
+            except DRFValidationError as error:
+                return Response(
+                    error.detail,
+
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            except DRFPermissionDenied as error:
+                return Response(
+                    {
+                        "detail": str(error.detail),
+                    },
+
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            except DjangoValidationError as error:
+                return Response(
+                    {
+                        "detail": (
+                            error.messages[0]
+                            if error.messages
+                            else str(error)
+                        ),
+                    },
+
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+
+
+        #
         token, _ = Token.objects.get_or_create(
             user=user
+        )
+
+        rol_original = user.rol.codigo
+
+        modo_actual = user.modo_zenda_actual
+
+        datos_usuario = dict(
+            UsuarioSerializer(user).data
+        )
+
+        datos_usuario["modo_zenda"] = (
+            modo_actual
         )
 
         return Response(
             {
                 "token": token.key,
-                "user": UsuarioSerializer(user).data,
-                "rol": user.rol.codigo,
+
+                "user": datos_usuario,
+
+                # Flutter recibe el modo activo.
+                # El panel web recibe el rol original.
+
+                "rol": (
+                    modo_actual
+                    if acceso_movil
+                    else rol_original
+                ),
+
+                "rol_original": rol_original,
+
+                "modo_actual": modo_actual,
+
+                "tiene_perfil_pasajero": (
+                    user.tiene_perfil_pasajero
+                ),
+
+                "tiene_perfil_conductor": (
+                    user.tiene_perfil_conductor
+                ),
+
                 "sucursal": (
                     user.sucursal.id
                     if user.sucursal
                     else None
                 ),
+
                 "sucursal_nombre": (
                     user.sucursal.nombre
                     if user.sucursal
                     else None
                 ),
             },
+
             status=status.HTTP_200_OK,
         )
+    
 class LogoutView(APIView):
     permission_classes = [IsAuthenticated]
 

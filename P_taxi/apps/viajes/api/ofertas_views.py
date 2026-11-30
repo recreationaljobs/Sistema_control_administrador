@@ -3,24 +3,33 @@
 from django.core.exceptions import (
     ValidationError as DjangoValidationError,
 )
+
 from rest_framework import status
+
 from rest_framework.exceptions import (
     NotFound,
     ValidationError,
     PermissionDenied,
 )
+
 from rest_framework.permissions import (
     IsAuthenticated,
 )
+
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from App_taxi.models import Conductor
-from apps.pasajeros.models import Pasajero
+from apps.cuentas.permissions_modos import (
+    obtener_pasajero_zenda,
+    obtener_conductor_zenda,
+    validar_cuenta_zenda,
+)
+
 from apps.viajes.models import (
     OfertaViaje,
     Viaje,
 )
+
 from apps.viajes.ofertas_services import (
     aceptar_contraoferta,
     actualizar_ofertas_vencidas,
@@ -33,24 +42,23 @@ from .ofertas_serializers import (
     CrearOfertaViajeSerializer,
     OfertaViajeSerializer,
 )
+
 from .serializers import ViajeSerializer
 
 
+# ==============================================
+# OBTENER PASAJERO
+# ==============================================
+
 def obtener_pasajero(usuario):
-    pasajero = (
-        Pasajero.objects
-        .filter(usuario=usuario)
-        .first()
+    return obtener_pasajero_zenda(
+        usuario
     )
 
-    if not pasajero:
-        raise ValidationError(
-            "La cuenta autenticada no tiene "
-            "perfil de pasajero."
-        )
 
-    return pasajero
-
+# ==============================================
+# CREAR CONTRAOFERTA
+# ==============================================
 
 class CrearContraofertaView(APIView):
     permission_classes = [
@@ -62,6 +70,10 @@ class CrearContraofertaView(APIView):
         request,
         viaje_id,
     ):
+        conductor = obtener_conductor_zenda(
+            request.user
+        )
+
         entrada = CrearOfertaViajeSerializer(
             data=request.data
         )
@@ -70,27 +82,30 @@ class CrearContraofertaView(APIView):
             raise_exception=True
         )
 
-        conductor = (
-            Conductor.objects
-            .filter(usuario=request.user)
-            .first()
-        )
+        # Impedir enviar una oferta a un
+        # viaje solicitado por la misma cuenta.
 
-        if not conductor:
+        if Viaje.objects.filter(
+            pk=viaje_id,
+            pasajero__usuario_id=request.user.pk,
+        ).exists():
             raise ValidationError(
-                "La cuenta autenticada no tiene "
-                "perfil de conductor."
+                "No puedes enviar una contraoferta "
+                "a tu propio viaje."
             )
 
         try:
             oferta = crear_contraoferta(
                 viaje_id=viaje_id,
+
                 conductor=conductor,
+
                 monto_propuesto=(
                     entrada.validated_data[
                         "monto_propuesto"
                     ]
                 ),
+
                 mensaje=(
                     entrada.validated_data.get(
                         "mensaje",
@@ -98,6 +113,7 @@ class CrearContraofertaView(APIView):
                     )
                 ),
             )
+
         except DjangoValidationError as error:
             raise ValidationError(
                 error.messages
@@ -109,15 +125,21 @@ class CrearContraofertaView(APIView):
                     "La contraoferta fue enviada "
                     "al pasajero."
                 ),
+
                 "oferta": (
                     OfertaViajeSerializer(
                         oferta
                     ).data
                 ),
             },
+
             status=status.HTTP_201_CREATED,
         )
 
+
+# ==============================================
+# LISTAR CONTRAOFERTAS
+# ==============================================
 
 class ListarContraofertasView(APIView):
     permission_classes = [
@@ -138,6 +160,7 @@ class ListarContraofertasView(APIView):
                 pk=viaje_id,
                 pasajero=pasajero,
             )
+
         except Viaje.DoesNotExist:
             raise NotFound(
                 "El viaje solicitado no existe."
@@ -152,7 +175,9 @@ class ListarContraofertasView(APIView):
             .select_related(
                 "conductor",
             )
-            .filter(viaje=viaje)
+            .filter(
+                viaje=viaje,
+            )
             .order_by(
                 "-fecha_creacion"
             )
@@ -161,9 +186,11 @@ class ListarContraofertasView(APIView):
         return Response(
             {
                 "viaje_id": viaje.id,
+
                 "tarifa_estimada": (
                     viaje.tarifa_estimada
                 ),
+
                 "ofertas": (
                     OfertaViajeSerializer(
                         ofertas,
@@ -173,6 +200,10 @@ class ListarContraofertasView(APIView):
             }
         )
 
+
+# ==============================================
+# ACEPTAR CONTRAOFERTA
+# ==============================================
 
 class AceptarContraofertaView(APIView):
     permission_classes = [
@@ -188,6 +219,15 @@ class AceptarContraofertaView(APIView):
             request.user
         )
 
+        if OfertaViaje.objects.filter(
+            pk=oferta_id,
+            conductor__usuario_id=request.user.pk,
+        ).exists():
+            raise ValidationError(
+                "No puedes aceptar una contraoferta "
+                "de tu propia cuenta."
+            )
+
         try:
             oferta, viaje = (
                 aceptar_contraoferta(
@@ -196,6 +236,7 @@ class AceptarContraofertaView(APIView):
                     usuario=request.user,
                 )
             )
+
         except DjangoValidationError as error:
             raise ValidationError(
                 error.messages
@@ -207,18 +248,25 @@ class AceptarContraofertaView(APIView):
                     "La contraoferta fue aceptada "
                     "correctamente."
                 ),
+
                 "oferta": (
                     OfertaViajeSerializer(
                         oferta
                     ).data
                 ),
+
                 "viaje": ViajeSerializer(
                     viaje
                 ).data,
             },
+
             status=status.HTTP_200_OK,
         )
 
+
+# ==============================================
+# RECHAZAR CONTRAOFERTA
+# ==============================================
 
 class RechazarContraofertaView(APIView):
     permission_classes = [
@@ -239,6 +287,7 @@ class RechazarContraofertaView(APIView):
                 oferta_id=oferta_id,
                 pasajero=pasajero,
             )
+
         except DjangoValidationError as error:
             raise ValidationError(
                 error.messages
@@ -249,14 +298,21 @@ class RechazarContraofertaView(APIView):
                 "mensaje": (
                     "La contraoferta fue rechazada."
                 ),
+
                 "oferta": (
                     OfertaViajeSerializer(
                         oferta
                     ).data
                 ),
             },
+
             status=status.HTTP_200_OK,
         )
+
+
+# ==============================================
+# CONSULTAR ESTADO DE CONTRAOFERTA
+# ==============================================
 
 class EstadoContraofertaView(APIView):
     permission_classes = [
@@ -268,6 +324,10 @@ class EstadoContraofertaView(APIView):
         request,
         oferta_id,
     ):
+        usuario = validar_cuenta_zenda(
+            request.user
+        )
+
         try:
             oferta = (
                 OfertaViaje.objects
@@ -278,25 +338,22 @@ class EstadoContraofertaView(APIView):
                 )
                 .get(pk=oferta_id)
             )
+
         except OfertaViaje.DoesNotExist:
             raise NotFound(
                 "La contraoferta no existe."
             )
 
-        actualizar_ofertas_vencidas(
-            viaje=oferta.viaje
-        )
-
-        oferta.refresh_from_db()
-
         es_conductor = (
-            oferta.conductor.usuario_id
-            == request.user.id
+            usuario.modo_zenda_actual == "taxista"
+            and oferta.conductor.usuario_id
+            == usuario.pk
         )
 
         es_pasajero = (
-            oferta.viaje.pasajero.usuario_id
-            == request.user.id
+            usuario.modo_zenda_actual == "pasajero"
+            and oferta.viaje.pasajero.usuario_id
+            == usuario.pk
         )
 
         if not (
@@ -305,8 +362,19 @@ class EstadoContraofertaView(APIView):
         ):
             raise PermissionDenied(
                 "No tienes permiso para consultar "
-                "esta contraoferta."
+                "esta contraoferta en el modo actual."
             )
+
+        if es_conductor:
+            obtener_conductor_zenda(usuario)
+        else:
+            obtener_pasajero_zenda(usuario)
+
+        actualizar_ofertas_vencidas(
+            viaje=oferta.viaje
+        )
+
+        oferta.refresh_from_db()
 
         return Response(
             {
@@ -315,16 +383,23 @@ class EstadoContraofertaView(APIView):
                         oferta
                     ).data
                 ),
+
                 "viaje_estado": (
                     oferta.viaje.estado
                 ),
+
                 "tarifa_acordada": (
-                    oferta.viaje
-                    .tarifa_acordada
+                    oferta.viaje.tarifa_acordada
                 ),
             },
+
             status=status.HTTP_200_OK,
         )
+
+
+# ==============================================
+# CANCELAR CONTRAOFERTA DEL CONDUCTOR
+# ==============================================
 
 class CancelarContraofertaConductorView(
     APIView
@@ -338,17 +413,9 @@ class CancelarContraofertaConductorView(
         request,
         oferta_id,
     ):
-        conductor = (
-            Conductor.objects
-            .filter(usuario=request.user)
-            .first()
+        conductor = obtener_conductor_zenda(
+            request.user
         )
-
-        if not conductor:
-            raise ValidationError(
-                "La cuenta autenticada no tiene "
-                "perfil de conductor."
-            )
 
         try:
             oferta = (
@@ -357,6 +424,7 @@ class CancelarContraofertaConductorView(
                     conductor=conductor,
                 )
             )
+
         except DjangoValidationError as error:
             raise ValidationError(
                 error.messages
@@ -367,11 +435,13 @@ class CancelarContraofertaConductorView(
                 "mensaje": (
                     "La contraoferta fue retirada."
                 ),
+
                 "oferta": (
                     OfertaViajeSerializer(
                         oferta
                     ).data
                 ),
             },
+
             status=status.HTTP_200_OK,
         )

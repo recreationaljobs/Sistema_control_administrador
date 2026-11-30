@@ -23,7 +23,10 @@ from apps.pasajeros.models import (
 from .models import (
     ViajeProgramado,
 )
-
+from apps.cuentas.permissions_modos import (
+    filtro_modo_zenda,
+    MODO_PASAJERO,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -132,12 +135,25 @@ def _enviar_nuevo_viaje_programado_a_pasajeros(
             Pasajero.objects
             .select_related("usuario")
             .filter(
+                filtro_modo_zenda(
+                    MODO_PASAJERO,
+                    prefijo="usuario__",
+                ),
+
+                estado=Pasajero.ESTADO_ACTIVO,
+
                 usuario__isnull=False,
+
                 usuario__is_active=True,
+
                 usuario__dispositivos_notificacion__activo=True,
+
                 usuario__dispositivos_notificacion__origen=(
                     DispositivoNotificacion.ORIGEN_ZENDA
                 ),
+            )
+            .exclude(
+                usuario_id=viaje.conductor.usuario_id,
             )
             .distinct()
         )
@@ -154,6 +170,15 @@ def _enviar_nuevo_viaje_programado_a_pasajeros(
 
         for pasajero in pasajeros.iterator():
             if not pasajero.usuario_id:
+                continue
+
+            pasajero.usuario.refresh_from_db()
+
+            if (
+                not pasajero.usuario.is_active
+                or pasajero.usuario.modo_zenda_actual
+                != MODO_PASAJERO
+            ):
                 continue
 
             enviados += _enviar_notificacion_segura(

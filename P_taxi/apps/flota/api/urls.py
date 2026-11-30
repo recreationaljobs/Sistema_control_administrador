@@ -1,4 +1,5 @@
 from django.urls import path
+
 from rest_framework.routers import (
     DefaultRouter,
 )
@@ -6,6 +7,7 @@ from rest_framework.routers import (
 from .views import (
     RegistrarVehiculoPropioView,
     TipoVehiculoViewSet,
+    MiVehiculoView,
 )
 
 
@@ -24,6 +26,12 @@ urlpatterns = [
         "vehiculos/registro-propio/",
         RegistrarVehiculoPropioView.as_view(),
         name="registro-vehiculo-propio",
+    ),
+
+    path(
+        "vehiculos/mi-vehiculo/",
+        MiVehiculoView.as_view(),
+        name="mi-vehiculo",
     ),
 ]
 

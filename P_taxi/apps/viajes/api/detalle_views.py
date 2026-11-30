@@ -45,9 +45,7 @@ class DetalleViajeView(APIView):
             )
 
         rol_codigo = (
-            usuario.rol.codigo
-            if usuario.rol
-            else ""
+            usuario.modo_zenda_actual or ""
         )
 
         tiene_permiso = False

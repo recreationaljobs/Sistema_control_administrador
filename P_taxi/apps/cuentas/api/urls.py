@@ -1,4 +1,4 @@
-from django.urls import path  # pyright: ignore[reportMissingModuleSource]
+from django.urls import path
 
 from .password_views import (
     RestablecerPasswordView,
@@ -12,11 +12,21 @@ from .views import (
     FotoPerfilView,
 )
 
+from .modos_views import (
+    ModosZendaView,
+    CambiarModoZendaView,
+    HabilitarConductorView,
+)
+
 
 app_name = "cuentas_api"
 
 
 urlpatterns = [
+    # ======================================
+    # CONDUCTORES
+    # ======================================
+
     path(
         "conductores/activar/",
         ActivarConductorView.as_view(),
@@ -35,6 +45,10 @@ urlpatterns = [
         name="mi-perfil-conductor",
     ),
 
+    # ======================================
+    # RECUPERACION DE CONTRASEÑA
+    # ======================================
+
     path(
         "password/solicitar/",
         SolicitarCodigoPasswordView.as_view(),
@@ -47,9 +61,35 @@ urlpatterns = [
         name="restablecer-password",
     ),
 
+    # ======================================
+    # FOTOGRAFIA DE PERFIL
+    # ======================================
+
     path(
         "perfil/foto/",
         FotoPerfilView.as_view(),
         name="foto-perfil",
+    ),
+
+    # ======================================
+    # MODOS ZENDA
+    # ======================================
+
+    path(
+        "modos/",
+        ModosZendaView.as_view(),
+        name="modos-zenda",
+    ),
+
+    path(
+        "cambiar-modo/",
+        CambiarModoZendaView.as_view(),
+        name="cambiar-modo-zenda",
+    ),
+
+    path(
+        "habilitar-conductor/",
+        HabilitarConductorView.as_view(),
+        name="habilitar-conductor",
     ),
 ]

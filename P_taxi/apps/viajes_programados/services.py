@@ -1,17 +1,19 @@
+"""Servicios de viajes programados."""
+
 from decimal import Decimal
 
-from django.core.exceptions import ( # pyright: ignore[reportMissingModuleSource]
-    ValidationError,
-)
-from .notificaciones import (
-    programar_notificacion_nuevo_viaje_programado,
-)
-from django.db import transaction # pyright: ignore[reportMissingModuleSource]
-
-from django.utils import timezone # pyright: ignore[reportMissingModuleSource]
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.utils import timezone
 
 from App_taxi.models import (
     AsignacionVehiculo,
+)
+
+from apps.cuentas.seguridad_modos import (
+    bloquear_cuenta_conductor,
+    bloquear_cuenta_pasajero,
+    validar_viaje_no_propio,
 )
 
 from .models import (
@@ -19,6 +21,14 @@ from .models import (
     ViajeProgramado,
 )
 
+from .notificaciones import (
+    programar_notificacion_nuevo_viaje_programado,
+)
+
+
+# ==========================================
+# OBTENER VEHICULO ACTIVO
+# ==========================================
 
 def obtener_vehiculo_activo_conductor(
     conductor,
@@ -32,6 +42,7 @@ def obtener_vehiculo_activo_conductor(
         .filter(
             conductor=conductor,
             activa=True,
+            vehiculo__estado_verificacion="aprobado",
         )
         .first()
     )
@@ -39,11 +50,15 @@ def obtener_vehiculo_activo_conductor(
     if not asignacion:
         raise ValidationError(
             "No tienes un vehículo activo "
-            "asignado."
+            "y aprobado asignado."
         )
 
     return asignacion.vehiculo
 
+
+# ==========================================
+# PUBLICAR VIAJE PROGRAMADO
+# ==========================================
 
 @transaction.atomic
 def publicar_viaje_programado(
@@ -60,6 +75,10 @@ def publicar_viaje_programado(
     precio_por_asiento,
     notas="",
 ):
+    bloquear_cuenta_conductor(
+        conductor
+    )
+
     if fecha_salida <= timezone.now():
         raise ValidationError(
             "La fecha de salida debe ser futura."
@@ -69,6 +88,7 @@ def publicar_viaje_programado(
         asientos_totales = int(
             asientos_totales
         )
+
     except (
         TypeError,
         ValueError,
@@ -125,46 +145,50 @@ def publicar_viaje_programado(
 
     viaje = ViajeProgramado.objects.create(
         conductor=conductor,
+
         vehiculo=vehiculo,
 
         origen_direccion=(
             origen_direccion.strip()
         ),
+
         origen_latitud=origen_latitud,
+
         origen_longitud=origen_longitud,
 
         destino_direccion=(
             destino_direccion.strip()
         ),
+
         destino_latitud=destino_latitud,
+
         destino_longitud=destino_longitud,
 
         fecha_salida=fecha_salida,
 
-        asientos_totales=(
-            asientos_totales
-        ),
+        asientos_totales=asientos_totales,
 
-        asientos_disponibles=(
-            asientos_totales
-        ),
+        asientos_disponibles=asientos_totales,
 
-        precio_por_asiento=(
-            precio_por_asiento
-        ),
+        precio_por_asiento=precio_por_asiento,
 
         estado=(
-            ViajeProgramado
-            .ESTADO_PUBLICADO
+            ViajeProgramado.ESTADO_PUBLICADO
         ),
 
         notas=(notas or "").strip(),
     )
+
     programar_notificacion_nuevo_viaje_programado(
         viaje_id=viaje.id,
     )
+
     return viaje
 
+
+# ==========================================
+# RESERVAR VIAJE PROGRAMADO
+# ==========================================
 
 @transaction.atomic
 def reservar_viaje_programado(
@@ -173,10 +197,15 @@ def reservar_viaje_programado(
     pasajero,
     cantidad_asientos,
 ):
+    bloquear_cuenta_pasajero(
+        pasajero
+    )
+
     try:
         cantidad_asientos = int(
             cantidad_asientos
         )
+
     except (
         TypeError,
         ValueError,
@@ -204,17 +233,22 @@ def reservar_viaje_programado(
                 pk=viaje_id,
             )
         )
+
     except ViajeProgramado.DoesNotExist:
         raise ValidationError(
             "El viaje programado no existe."
         )
 
-    if viaje.estado not in [
-        ViajeProgramado
-        .ESTADO_PUBLICADO,
+    # Impedir reservar un viaje propio.
 
-        ViajeProgramado
-        .ESTADO_COMPLETO,
+    validar_viaje_no_propio(
+        pasajero=pasajero,
+        conductor=viaje.conductor,
+    )
+
+    if viaje.estado not in [
+        ViajeProgramado.ESTADO_PUBLICADO,
+        ViajeProgramado.ESTADO_COMPLETO,
     ]:
         raise ValidationError(
             "Este viaje ya no permite reservas."
@@ -264,18 +298,21 @@ def reservar_viaje_programado(
     )
 
     reserva = (
-        ReservaViajeProgramado
-        .objects
-        .create(
+        ReservaViajeProgramado.objects.create(
             viaje=viaje,
+
             pasajero=pasajero,
+
             cantidad_asientos=(
                 cantidad_asientos
             ),
+
             precio_unitario=(
                 precio_unitario
             ),
+
             monto_total=monto_total,
+
             estado=(
                 ReservaViajeProgramado
                 .ESTADO_CONFIRMADA
@@ -288,14 +325,15 @@ def reservar_viaje_programado(
     )
 
     if viaje.asientos_disponibles == 0:
+
         viaje.estado = (
-            ViajeProgramado
-            .ESTADO_COMPLETO
+            ViajeProgramado.ESTADO_COMPLETO
         )
+
     else:
+
         viaje.estado = (
-            ViajeProgramado
-            .ESTADO_PUBLICADO
+            ViajeProgramado.ESTADO_PUBLICADO
         )
 
     viaje.save(
@@ -309,6 +347,10 @@ def reservar_viaje_programado(
     return reserva
 
 
+# ==========================================
+# CANCELAR RESERVA PROGRAMADA
+# ==========================================
+
 @transaction.atomic
 def cancelar_reserva_programada(
     *,
@@ -316,29 +358,56 @@ def cancelar_reserva_programada(
     pasajero,
     motivo,
 ):
+    bloquear_cuenta_pasajero(
+        pasajero
+    )
+
+    # Consultar primero el identificador del viaje
+    # para bloquear viaje y reserva en ese orden.
+
+    reserva_previa = (
+        ReservaViajeProgramado.objects
+        .filter(
+            pk=reserva_id,
+            pasajero=pasajero,
+        )
+        .values(
+            "viaje_id",
+        )
+        .first()
+    )
+
+    if reserva_previa is None:
+        raise ValidationError(
+            "La reserva no existe "
+            "o no pertenece a tu cuenta."
+        )
+
+    viaje = (
+        ViajeProgramado.objects
+        .select_for_update()
+        .get(
+            pk=reserva_previa["viaje_id"],
+        )
+    )
+
     try:
         reserva = (
             ReservaViajeProgramado.objects
             .select_for_update()
-            .select_related(
-                "viaje",
-            )
             .get(
                 pk=reserva_id,
+                viaje=viaje,
+                pasajero=pasajero,
             )
         )
-    except (
-        ReservaViajeProgramado
-        .DoesNotExist
-    ):
+
+    except ReservaViajeProgramado.DoesNotExist:
         raise ValidationError(
             "La reserva no existe."
         )
 
-    if (
-        reserva.pasajero_id
-        != pasajero.id
-    ):
+    if reserva.pasajero_id != pasajero.id:
         raise ValidationError(
             "Esta reserva no pertenece "
             "a tu cuenta."
@@ -346,28 +415,16 @@ def cancelar_reserva_programada(
 
     if (
         reserva.estado
-        != ReservaViajeProgramado
-        .ESTADO_CONFIRMADA
+        != ReservaViajeProgramado.ESTADO_CONFIRMADA
     ):
         raise ValidationError(
             "La reserva ya no puede "
             "cancelarse."
         )
 
-    viaje = (
-        ViajeProgramado.objects
-        .select_for_update()
-        .get(
-            pk=reserva.viaje_id,
-        )
-    )
-
     if viaje.estado in [
-        ViajeProgramado
-        .ESTADO_EN_CURSO,
-
-        ViajeProgramado
-        .ESTADO_COMPLETADO,
+        ViajeProgramado.ESTADO_EN_CURSO,
+        ViajeProgramado.ESTADO_COMPLETADO,
     ]:
         raise ValidationError(
             "No puedes cancelar una reserva "
@@ -377,8 +434,7 @@ def cancelar_reserva_programada(
     ahora = timezone.now()
 
     reserva.estado = (
-        ReservaViajeProgramado
-        .ESTADO_CANCELADA
+        ReservaViajeProgramado.ESTADO_CANCELADA
     )
 
     reserva.motivo_cancelacion = (
@@ -402,11 +458,8 @@ def cancelar_reserva_programada(
         ]
     )
 
-    if (
-        viaje.estado
-        != ViajeProgramado
-        .ESTADO_CANCELADO
-    ):
+    if viaje.estado != ViajeProgramado.ESTADO_CANCELADO:
+
         viaje.asientos_disponibles = min(
             viaje.asientos_disponibles
             + reserva.cantidad_asientos,
@@ -414,8 +467,7 @@ def cancelar_reserva_programada(
         )
 
         viaje.estado = (
-            ViajeProgramado
-            .ESTADO_PUBLICADO
+            ViajeProgramado.ESTADO_PUBLICADO
         )
 
         viaje.save(
@@ -429,6 +481,10 @@ def cancelar_reserva_programada(
     return reserva
 
 
+# ==========================================
+# CANCELAR VIAJE PROGRAMADO
+# ==========================================
+
 @transaction.atomic
 def cancelar_viaje_programado(
     *,
@@ -436,6 +492,10 @@ def cancelar_viaje_programado(
     conductor,
     motivo,
 ):
+    bloquear_cuenta_conductor(
+        conductor
+    )
+
     try:
         viaje = (
             ViajeProgramado.objects
@@ -444,6 +504,7 @@ def cancelar_viaje_programado(
                 pk=viaje_id,
             )
         )
+
     except ViajeProgramado.DoesNotExist:
         raise ValidationError(
             "El viaje programado no existe."
@@ -456,14 +517,9 @@ def cancelar_viaje_programado(
         )
 
     if viaje.estado in [
-        ViajeProgramado
-        .ESTADO_EN_CURSO,
-
-        ViajeProgramado
-        .ESTADO_COMPLETADO,
-
-        ViajeProgramado
-        .ESTADO_CANCELADO,
+        ViajeProgramado.ESTADO_EN_CURSO,
+        ViajeProgramado.ESTADO_COMPLETADO,
+        ViajeProgramado.ESTADO_CANCELADO,
     ]:
         raise ValidationError(
             "Este viaje ya no puede "
@@ -473,8 +529,7 @@ def cancelar_viaje_programado(
     ahora = timezone.now()
 
     viaje.estado = (
-        ViajeProgramado
-        .ESTADO_CANCELADO
+        ViajeProgramado.ESTADO_CANCELADO
     )
 
     viaje.motivo_cancelacion = (
@@ -495,35 +550,38 @@ def cancelar_viaje_programado(
         ]
     )
 
-    (
-        ReservaViajeProgramado
-        .objects
-        .filter(
-            viaje=viaje,
-            estado=(
-                ReservaViajeProgramado
-                .ESTADO_CONFIRMADA
-            ),
-        )
-        .update(
-            estado=(
-                ReservaViajeProgramado
-                .ESTADO_CANCELADA
-            ),
-            cancelado_por=(
-                ReservaViajeProgramado
-                .CANCELADO_POR_CONDUCTOR
-            ),
-            motivo_cancelacion=(
-                motivo.strip()
-            ),
-            fecha_cancelacion=ahora,
-            fecha_actualizacion=ahora,
-        )
+    ReservaViajeProgramado.objects.filter(
+        viaje=viaje,
+        estado=(
+            ReservaViajeProgramado
+            .ESTADO_CONFIRMADA
+        ),
+    ).update(
+        estado=(
+            ReservaViajeProgramado
+            .ESTADO_CANCELADA
+        ),
+
+        cancelado_por=(
+            ReservaViajeProgramado
+            .CANCELADO_POR_CONDUCTOR
+        ),
+
+        motivo_cancelacion=(
+            motivo.strip()
+        ),
+
+        fecha_cancelacion=ahora,
+
+        fecha_actualizacion=ahora,
     )
 
     return viaje
 
+
+# ==========================================
+# INICIAR VIAJE PROGRAMADO
+# ==========================================
 
 @transaction.atomic
 def iniciar_viaje_programado(
@@ -531,6 +589,10 @@ def iniciar_viaje_programado(
     viaje_id,
     conductor,
 ):
+    bloquear_cuenta_conductor(
+        conductor
+    )
+
     try:
         viaje = (
             ViajeProgramado.objects
@@ -539,6 +601,7 @@ def iniciar_viaje_programado(
                 pk=viaje_id,
             )
         )
+
     except ViajeProgramado.DoesNotExist:
         raise ValidationError(
             "El viaje programado no existe."
@@ -551,19 +614,15 @@ def iniciar_viaje_programado(
         )
 
     if viaje.estado not in [
-        ViajeProgramado
-        .ESTADO_PUBLICADO,
-
-        ViajeProgramado
-        .ESTADO_COMPLETO,
+        ViajeProgramado.ESTADO_PUBLICADO,
+        ViajeProgramado.ESTADO_COMPLETO,
     ]:
         raise ValidationError(
             "Este viaje no puede iniciarse."
         )
 
     viaje.estado = (
-        ViajeProgramado
-        .ESTADO_EN_CURSO
+        ViajeProgramado.ESTADO_EN_CURSO
     )
 
     viaje.fecha_inicio = timezone.now()
@@ -579,12 +638,20 @@ def iniciar_viaje_programado(
     return viaje
 
 
+# ==========================================
+# COMPLETAR VIAJE PROGRAMADO
+# ==========================================
+
 @transaction.atomic
 def completar_viaje_programado(
     *,
     viaje_id,
     conductor,
 ):
+    bloquear_cuenta_conductor(
+        conductor
+    )
+
     try:
         viaje = (
             ViajeProgramado.objects
@@ -593,6 +660,7 @@ def completar_viaje_programado(
                 pk=viaje_id,
             )
         )
+
     except ViajeProgramado.DoesNotExist:
         raise ValidationError(
             "El viaje programado no existe."
@@ -604,11 +672,7 @@ def completar_viaje_programado(
             "a tu cuenta."
         )
 
-    if (
-        viaje.estado
-        != ViajeProgramado
-        .ESTADO_EN_CURSO
-    ):
+    if viaje.estado != ViajeProgramado.ESTADO_EN_CURSO:
         raise ValidationError(
             "El viaje debe estar en curso "
             "para poder completarlo."
@@ -617,8 +681,7 @@ def completar_viaje_programado(
     ahora = timezone.now()
 
     viaje.estado = (
-        ViajeProgramado
-        .ESTADO_COMPLETADO
+        ViajeProgramado.ESTADO_COMPLETADO
     )
 
     viaje.fecha_completado = ahora
@@ -634,26 +697,22 @@ def completar_viaje_programado(
         ]
     )
 
-    (
-        ReservaViajeProgramado
-        .objects
-        .filter(
-            viaje=viaje,
-            estado=(
-                ReservaViajeProgramado
-                .ESTADO_CONFIRMADA
-            ),
-        )
-        .update(
-            estado=(
-                ReservaViajeProgramado
-                .ESTADO_COMPLETADA
-            ),
-            fecha_completado=ahora,
-            fecha_actualizacion=ahora,
-        )
+    ReservaViajeProgramado.objects.filter(
+        viaje=viaje,
 
+        estado=(
+            ReservaViajeProgramado
+            .ESTADO_CONFIRMADA
+        ),
+    ).update(
+        estado=(
+            ReservaViajeProgramado
+            .ESTADO_COMPLETADA
+        ),
+
+        fecha_completado=ahora,
+
+        fecha_actualizacion=ahora,
     )
-   
 
     return viaje

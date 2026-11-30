@@ -1,22 +1,38 @@
 """Vistas de pagos de viajes."""
 
+from django.conf import settings
+from django.db import transaction
+
 from django.core.exceptions import (
     ValidationError as DjangoValidationError,
 )
+
 from rest_framework import status
+
 from rest_framework.exceptions import (
     NotFound,
     PermissionDenied,
     ValidationError,
 )
+
 from rest_framework.permissions import (
     IsAuthenticated,
 )
-from django.conf import settings
+
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from apps.cuentas.permissions_modos import (
+    EsModoConductor,
+    validar_cuenta_zenda,
+)
+
+from apps.cuentas.seguridad_modos import (
+    bloquear_cuenta_modo,
+)
+
 from apps.viajes.models import PagoViaje
+
 from apps.viajes.pagos_services import (
     confirmar_pago_efectivo,
 )
@@ -25,6 +41,10 @@ from .pagos_serializers import (
     PagoViajeSerializer,
 )
 
+
+# ==========================================
+# CONSULTAR PAGO DEL VIAJE
+# ==========================================
 
 class ConsultarPagoViajeView(APIView):
     permission_classes = [
@@ -36,6 +56,10 @@ class ConsultarPagoViajeView(APIView):
         request,
         viaje_id,
     ):
+        usuario = validar_cuenta_zenda(
+            request.user
+        )
+
         try:
             pago = (
                 PagoViaje.objects
@@ -44,25 +68,31 @@ class ConsultarPagoViajeView(APIView):
                     "viaje__pasajero",
                     "viaje__conductor",
                 )
-                .get(viaje_id=viaje_id)
+                .get(
+                    viaje_id=viaje_id
+                )
             )
+
         except PagoViaje.DoesNotExist:
             raise NotFound(
                 "El viaje no tiene un pago."
             )
 
         viaje = pago.viaje
-        usuario_id = request.user.id
+
+        modo = usuario.modo_zenda_actual
 
         es_pasajero = (
-            viaje.pasajero.usuario_id
-            == usuario_id
+            modo == "pasajero"
+            and viaje.pasajero.usuario_id
+            == usuario.pk
         )
 
         es_conductor = (
-            viaje.conductor
+            modo == "taxista"
+            and viaje.conductor_id is not None
             and viaje.conductor.usuario_id
-            == usuario_id
+            == usuario.pk
         )
 
         if not (
@@ -71,7 +101,7 @@ class ConsultarPagoViajeView(APIView):
         ):
             raise PermissionDenied(
                 "No tienes permiso para consultar "
-                "este pago."
+                "este pago en el modo actual."
             )
 
         return Response(
@@ -80,9 +110,14 @@ class ConsultarPagoViajeView(APIView):
         )
 
 
+# ==========================================
+# CONFIRMAR PAGO EN EFECTIVO
+# ==========================================
+
 class ConfirmarPagoEfectivoView(APIView):
     permission_classes = [
         IsAuthenticated,
+        EsModoConductor,
     ]
 
     def post(
@@ -91,12 +126,38 @@ class ConfirmarPagoEfectivoView(APIView):
         viaje_id,
     ):
         try:
-            pago, actualizado = (
-                confirmar_pago_efectivo(
-                    viaje_id=viaje_id,
-                    usuario=request.user,
+
+            with transaction.atomic():
+
+                usuario = bloquear_cuenta_modo(
+                    request.user.pk,
+                    "taxista",
                 )
-            )
+
+                tiene_permiso = (
+                    PagoViaje.objects
+                    .filter(
+                        viaje_id=viaje_id,
+                        viaje__conductor__usuario_id=(
+                            usuario.pk
+                        ),
+                    )
+                    .exists()
+                )
+
+                if not tiene_permiso:
+                    raise PermissionDenied(
+                        "Este pago no pertenece "
+                        "a tus viajes como conductor."
+                    )
+
+                pago, actualizado = (
+                    confirmar_pago_efectivo(
+                        viaje_id=viaje_id,
+                        usuario=usuario,
+                    )
+                )
+
         except DjangoValidationError as error:
             raise ValidationError(
                 error.messages
@@ -112,15 +173,23 @@ class ConfirmarPagoEfectivoView(APIView):
                         "confirmado."
                     )
                 ),
+
                 "actualizado": actualizado,
+
                 "pago": (
                     PagoViajeSerializer(
                         pago
                     ).data
                 ),
             },
+
             status=status.HTTP_200_OK,
         )
+
+
+# ==========================================
+# CONFIGURACION DE PAGOS
+# ==========================================
 
 class ConfiguracionPagosView(APIView):
     permission_classes = [
@@ -128,6 +197,7 @@ class ConfiguracionPagosView(APIView):
     ]
 
     def get(self, request):
+
         tarjeta_habilitada = getattr(
             settings,
             "PAGOS_TARJETA_HABILITADOS",
@@ -137,6 +207,7 @@ class ConfiguracionPagosView(APIView):
         return Response(
             {
                 "moneda": "NIO",
+
                 "metodos": [
                     {
                         "codigo": "efectivo",
@@ -152,5 +223,6 @@ class ConfiguracionPagosView(APIView):
                     },
                 ],
             },
+
             status=status.HTTP_200_OK,
         )

@@ -32,9 +32,7 @@ class CierrePendienteViajeView(APIView):
         usuario = request.user
 
         rol_codigo = (
-            usuario.rol.codigo
-            if usuario.rol
-            else ""
+            usuario.modo_zenda_actual or ""
         )
 
         queryset = (

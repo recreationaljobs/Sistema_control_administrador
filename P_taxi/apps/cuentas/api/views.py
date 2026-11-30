@@ -12,7 +12,7 @@ from rest_framework.permissions import ( # type: ignore
     AllowAny,IsAuthenticated,
 )
 from rest_framework.response import Response # type: ignore
-
+from django.db import IntegrityError
 from rest_framework.throttling import AnonRateThrottle, SimpleRateThrottle # type: ignore
 from rest_framework.views import APIView # type: ignore
 from django.core.exceptions import ValidationError as DjangoValidationError # type: ignore
@@ -39,6 +39,7 @@ from .serializers import (
     ActivarConductorSerializer,
     FotoPerfilSerializer,
     RegistroConductorSerializer,
+    ActualizarPerfilConductorSerializer,
 )
 class ActivarConductorThrottle(
     SimpleRateThrottle
@@ -296,6 +297,73 @@ class MiPerfilConductorView(APIView):
         IsAuthenticated,
     ]
 
+    def patch(self, request):
+        conductor = (
+            Conductor.objects
+            .select_related("usuario")
+            .filter(usuario=request.user)
+            .first()
+        )
+
+        if conductor is None:
+            return Response(
+                {
+                    "detail": (
+                        "La cuenta no tiene un "
+                        "perfil de conductor."
+                    )
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if (
+            not conductor.activo
+            or conductor.estado_verificacion == "suspendido"
+        ):
+            return Response(
+                {
+                    "detail": (
+                        "Tu cuenta no está activa. "
+                        "Contacta con administración."
+                    )
+                },
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        serializer = (
+            ActualizarPerfilConductorSerializer(
+                instance=conductor,
+                data=request.data,
+                partial=True,
+                context={
+                    "request": request,
+                },
+            )
+        )
+
+        serializer.is_valid(
+            raise_exception=True,
+        )
+
+        try:
+            serializer.save()
+
+        except IntegrityError:
+            return Response(
+                {
+                    "detail": (
+                        "No fue posible guardar los "
+                        "datos. Verifica que el teléfono "
+                        "o correo no esté registrado."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        request.user.refresh_from_db()
+
+        return self.get(request)
+
     def get(self, request):
         conductor = (
             Conductor.objects
@@ -429,6 +497,10 @@ class MiPerfilConductorView(APIView):
                     ),
                     "telefono": (
                         request.user.telefono
+                    ),
+
+                    "email": (
+                        request.user.email
                     ),
                     "rol": (
                         request.user.rol.codigo

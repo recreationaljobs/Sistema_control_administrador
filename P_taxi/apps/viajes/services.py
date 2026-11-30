@@ -2,26 +2,32 @@
 
 from decimal import Decimal
 
-from django.core.exceptions import ( # type: ignore
-    ValidationError,
-)
-from django.db import transaction # type: ignore
-
-from apps.pasajeros.models import Pasajero
-from django.utils import timezone # type: ignore
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.utils import timezone
 
 from App_taxi.models import (
     AsignacionVehiculo,
     Conductor,
     EstadoVehiculo,
 )
+
+from apps.pasajeros.models import Pasajero
+
 from apps.tarifas.services import (
     calcular_tarifa_estimada,
 )
+
 from apps.seguimiento.services import (
     liberar_estado_conductor,
     marcar_conductor_en_viaje,
     validar_conductor_disponible,
+)
+
+from apps.cuentas.seguridad_modos import (
+    bloquear_cuenta_conductor,
+    bloquear_cuenta_pasajero,
+    validar_viaje_no_propio,
 )
 
 from .models import (
@@ -30,11 +36,16 @@ from .models import (
     PagoViaje,
     Viaje,
 )
+
 from .notificaciones import (
     programar_notificacion_nuevo_viaje,
     programar_notificacion_viaje,
 )
 
+
+# ==========================================
+# ESTADOS DE VIAJES ACTIVOS
+# ==========================================
 
 ESTADOS_VIAJE_ACTIVO = [
     "buscando_conductor",
@@ -44,6 +55,10 @@ ESTADOS_VIAJE_ACTIVO = [
     "en_curso",
 ]
 
+
+# ==========================================
+# SOLICITAR VIAJE
+# ==========================================
 
 @transaction.atomic
 def solicitar_viaje(
@@ -60,6 +75,8 @@ def solicitar_viaje(
     cantidad_pasajeros=1,
     notas_pasajero="",
 ):
+    bloquear_cuenta_pasajero(pasajero)
+
     pasajero = (
         Pasajero.objects
         .select_for_update()
@@ -148,11 +165,13 @@ def solicitar_viaje(
         distancia_estimada_km = estimacion[
             "distancia_estimada_km"
         ]
+
         duracion_estimada_minutos = estimacion[
             "duracion_estimada_minutos"
         ]
 
     if tarifa_propuesta is None:
+
         if tarifa_estimada is None:
             raise ValidationError(
                 "Si no seleccionas un destino, debes indicar "
@@ -160,6 +179,7 @@ def solicitar_viaje(
             )
 
         tarifa_acordada = tarifa_estimada
+
     else:
         tarifa_acordada = Decimal(
             str(tarifa_propuesta)
@@ -207,6 +227,11 @@ def solicitar_viaje(
 
     return viaje
 
+
+# ==========================================
+# ACEPTAR VIAJE
+# ==========================================
+
 @transaction.atomic
 def aceptar_viaje(
     viaje_id,
@@ -214,6 +239,8 @@ def aceptar_viaje(
     usuario,
     validar_disponibilidad=True,
 ):
+    bloquear_cuenta_conductor(conductor)
+
     conductor = (
         Conductor.objects
         .select_for_update()
@@ -222,8 +249,7 @@ def aceptar_viaje(
     )
 
     if (
-        conductor.estado_verificacion
-        != "aprobado"
+        conductor.estado_verificacion != "aprobado"
         or not conductor.activo
     ):
         raise ValidationError(
@@ -258,10 +284,7 @@ def aceptar_viaje(
 
     vehiculo = asignacion.vehiculo
 
-    if (
-        vehiculo.estado_verificacion
-        != "aprobado"
-    ):
+    if vehiculo.estado_verificacion != "aprobado":
         raise ValidationError(
             "El vehículo no está aprobado."
         )
@@ -303,10 +326,32 @@ def aceptar_viaje(
             )
             .get(pk=viaje_id)
         )
+
     except Viaje.DoesNotExist:
         raise ValidationError(
             "El viaje solicitado no existe."
         )
+
+    # Impedir aceptar viajes propios.
+
+    validar_viaje_no_propio(
+        pasajero=viaje.pasajero,
+        conductor=conductor,
+    )
+
+    # La aceptación directa corresponde al conductor.
+    # La aceptación de contraoferta corresponde al pasajero.
+
+    if validar_disponibilidad:
+        if usuario.pk != conductor.usuario_id:
+            raise ValidationError(
+                "La cuenta no corresponde al conductor."
+            )
+    else:
+        if usuario.pk != viaje.pasajero.usuario_id:
+            raise ValidationError(
+                "La cuenta no corresponde al pasajero."
+            )
 
     if viaje.estado != "buscando_conductor":
         raise ValidationError(
@@ -326,10 +371,12 @@ def aceptar_viaje(
 
     viaje.conductor = conductor
     viaje.vehiculo = vehiculo
+
     viaje.sucursal = (
         conductor.sucursal
         or vehiculo.sucursal
     )
+
     viaje.estado = "aceptado"
     viaje.fecha_aceptacion = timezone.now()
 
@@ -370,6 +417,8 @@ def aceptar_viaje(
         usuario=usuario,
         observacion=(
             "Viaje aceptado por el conductor."
+            if validar_disponibilidad
+            else "Viaje asignado mediante contraoferta."
         ),
     )
 
@@ -386,6 +435,11 @@ def aceptar_viaje(
 
     return viaje
 
+
+# ==========================================
+# TRANSICIONES DEL CONDUCTOR
+# ==========================================
+
 TRANSICIONES_CONDUCTOR = {
     "aceptado": "conductor_en_camino",
     "conductor_en_camino": "conductor_llego",
@@ -393,6 +447,10 @@ TRANSICIONES_CONDUCTOR = {
     "en_curso": "completado",
 }
 
+
+# ==========================================
+# CAMBIAR ESTADO DEL VIAJE
+# ==========================================
 
 @transaction.atomic
 def cambiar_estado_viaje_conductor(
@@ -403,11 +461,18 @@ def cambiar_estado_viaje_conductor(
     latitud=None,
     longitud=None,
 ):
+    bloquear_cuenta_conductor(conductor)
+
     conductor = (
         Conductor.objects
         .select_for_update()
         .get(pk=conductor.pk)
     )
+
+    if usuario.pk != conductor.usuario_id:
+        raise ValidationError(
+            "La cuenta no corresponde al conductor."
+        )
 
     try:
         viaje = (
@@ -421,6 +486,7 @@ def cambiar_estado_viaje_conductor(
             )
             .get(pk=viaje_id)
         )
+
     except Viaje.DoesNotExist:
         raise ValidationError(
             "El viaje no existe."
@@ -446,16 +512,15 @@ def cambiar_estado_viaje_conductor(
 
     if estado_nuevo != estado_permitido:
         raise ValidationError(
-            (
-                f"No puedes cambiar de "
-                f"{viaje.estado} a "
-                f"{estado_nuevo}. "
-                f"El siguiente estado permitido "
-                f"es {estado_permitido}."
-            )
+            f"No puedes cambiar de "
+            f"{viaje.estado} a "
+            f"{estado_nuevo}. "
+            f"El siguiente estado permitido "
+            f"es {estado_permitido}."
         )
 
     estado_anterior = viaje.estado
+
     viaje.estado = estado_nuevo
 
     campos_actualizados = [
@@ -464,6 +529,7 @@ def cambiar_estado_viaje_conductor(
     ]
 
     if estado_nuevo == "conductor_llego":
+
         viaje.fecha_llegada_conductor = (
             timezone.now()
         )
@@ -473,6 +539,7 @@ def cambiar_estado_viaje_conductor(
         )
 
     elif estado_nuevo == "en_curso":
+
         viaje.fecha_inicio = timezone.now()
 
         campos_actualizados.append(
@@ -480,6 +547,7 @@ def cambiar_estado_viaje_conductor(
         )
 
     elif estado_nuevo == "completado":
+
         viaje.fecha_finalizacion = (
             timezone.now()
         )
@@ -490,9 +558,9 @@ def cambiar_estado_viaje_conductor(
 
         if viaje.tarifa_final is None:
             viaje.tarifa_final = (
-                    viaje.tarifa_acordada
-                    or viaje.tarifa_estimada
-                )
+                viaje.tarifa_acordada
+                or viaje.tarifa_estimada
+            )
 
             campos_actualizados.append(
                 "tarifa_final"
@@ -502,7 +570,12 @@ def cambiar_estado_viaje_conductor(
         update_fields=campos_actualizados
     )
 
+    # ======================================
+    # GENERAR PAGO
+    # ======================================
+
     if estado_nuevo == "completado":
+
         if viaje.tarifa_final is None:
             raise ValidationError(
                 "No se puede generar el pago "
@@ -515,20 +588,25 @@ def cambiar_estado_viaje_conductor(
             defaults={
                 "metodo": viaje.metodo_pago,
                 "estado": (
-                    PagoViaje
-                    .ESTADO_PENDIENTE
+                    PagoViaje.ESTADO_PENDIENTE
                 ),
                 "moneda": "NIO",
                 "monto": viaje.tarifa_final,
             },
         )
 
+    # ======================================
+    # ESTADO DEL VEHICULO
+    # ======================================
+
     if viaje.vehiculo_id:
+
         if estado_nuevo in [
             "conductor_en_camino",
             "conductor_llego",
             "en_curso",
         ]:
+
             estado_vehiculo = (
                 EstadoVehiculo.objects
                 .filter(
@@ -539,6 +617,7 @@ def cambiar_estado_viaje_conductor(
             )
 
         else:
+
             estado_vehiculo = (
                 EstadoVehiculo.objects
                 .filter(
@@ -549,6 +628,7 @@ def cambiar_estado_viaje_conductor(
             )
 
         if estado_vehiculo:
+
             viaje.vehiculo.estado = (
                 estado_vehiculo
             )
@@ -558,6 +638,10 @@ def cambiar_estado_viaje_conductor(
                     "estado",
                 ]
             )
+
+    # ======================================
+    # HISTORIAL
+    # ======================================
 
     HistorialEstadoViaje.objects.create(
         viaje=viaje,
@@ -571,6 +655,10 @@ def cambiar_estado_viaje_conductor(
         latitud=latitud,
         longitud=longitud,
     )
+
+    # ======================================
+    # NOTIFICACIONES
+    # ======================================
 
     notificaciones_estado = {
         "conductor_en_camino": {
@@ -613,23 +701,27 @@ def cambiar_estado_viaje_conductor(
     )
 
     if datos_notificacion:
+
         programar_notificacion_viaje(
             usuario=viaje.pasajero.usuario,
-            titulo=(
-                datos_notificacion["titulo"]
-            ),
-            mensaje=(
-                datos_notificacion["mensaje"]
-            ),
+            titulo=datos_notificacion["titulo"],
+            mensaje=datos_notificacion["mensaje"],
             tipo=datos_notificacion["tipo"],
             viaje_id=viaje.id,
         )
+
     if estado_nuevo == "completado":
-            liberar_estado_conductor(
-                conductor=conductor
-            )
+
+        liberar_estado_conductor(
+            conductor=conductor
+        )
 
     return viaje
+
+
+# ==========================================
+# CANCELAR VIAJE POR PASAJERO
+# ==========================================
 
 @transaction.atomic
 def cancelar_viaje_pasajero(
@@ -638,23 +730,31 @@ def cancelar_viaje_pasajero(
     usuario,
     motivo,
 ):
+    bloquear_cuenta_pasajero(pasajero)
+
     pasajero = (
         Pasajero.objects
         .select_for_update()
         .get(pk=pasajero.pk)
     )
 
+    if usuario.pk != pasajero.usuario_id:
+        raise ValidationError(
+            "La cuenta no corresponde al pasajero."
+        )
+
     try:
         viaje = (
             Viaje.objects
             .select_for_update()
             .select_related(
-                    "conductor",
-                    "conductor__usuario",
-                    "vehiculo",
-                )
+                "conductor",
+                "conductor__usuario",
+                "vehiculo",
+            )
             .get(pk=viaje_id)
         )
+
     except Viaje.DoesNotExist:
         raise ValidationError(
             "El viaje no existe."
@@ -695,19 +795,16 @@ def cancelar_viaje_pasajero(
         ]
     )
 
-    (
-        OfertaViaje.objects
-        .filter(
-            viaje=viaje,
-            estado="pendiente",
-        )
-        .update(
-            estado="cancelada",
-            fecha_respuesta=timezone.now(),
-        )
+    OfertaViaje.objects.filter(
+        viaje=viaje,
+        estado="pendiente",
+    ).update(
+        estado="cancelada",
+        fecha_respuesta=timezone.now(),
     )
 
     if viaje.vehiculo_id:
+
         estado_activo = (
             EstadoVehiculo.objects
             .filter(
@@ -718,6 +815,7 @@ def cancelar_viaje_pasajero(
         )
 
         if estado_activo:
+
             viaje.vehiculo.estado = (
                 estado_activo
             )
@@ -735,10 +833,12 @@ def cancelar_viaje_pasajero(
         usuario=usuario,
         observacion=motivo,
     )
+
     if (
         viaje.conductor_id
         and viaje.conductor.usuario
     ):
+
         programar_notificacion_viaje(
             usuario=viaje.conductor.usuario,
             titulo="Viaje cancelado",
@@ -749,9 +849,13 @@ def cancelar_viaje_pasajero(
             tipo="viaje_cancelado_pasajero",
             viaje_id=viaje.id,
         )
-    
 
     return viaje
+
+
+# ==========================================
+# LIBERAR VIAJE POR CONDUCTOR
+# ==========================================
 
 @transaction.atomic
 def liberar_viaje_por_conductor(
@@ -760,11 +864,18 @@ def liberar_viaje_por_conductor(
     usuario,
     motivo,
 ):
+    bloquear_cuenta_conductor(conductor)
+
     conductor = (
         Conductor.objects
         .select_for_update()
         .get(pk=conductor.pk)
     )
+
+    if usuario.pk != conductor.usuario_id:
+        raise ValidationError(
+            "La cuenta no corresponde al conductor."
+        )
 
     try:
         viaje = (
@@ -778,6 +889,7 @@ def liberar_viaje_por_conductor(
             )
             .get(pk=viaje_id)
         )
+
     except Viaje.DoesNotExist:
         raise ValidationError(
             "El viaje no existe."
@@ -801,6 +913,7 @@ def liberar_viaje_por_conductor(
         )
 
     estado_anterior = viaje.estado
+
     vehiculo = viaje.vehiculo
 
     viaje.estado = "buscando_conductor"
@@ -823,6 +936,7 @@ def liberar_viaje_por_conductor(
     )
 
     if vehiculo:
+
         estado_activo = (
             EstadoVehiculo.objects
             .filter(
@@ -833,6 +947,7 @@ def liberar_viaje_por_conductor(
         )
 
         if estado_activo:
+
             vehiculo.estado = estado_activo
 
             vehiculo.save(
@@ -851,6 +966,7 @@ def liberar_viaje_por_conductor(
             f"Motivo: {motivo}"
         ),
     )
+
     liberar_estado_conductor(
         conductor=conductor
     )
@@ -869,12 +985,18 @@ def liberar_viaje_por_conductor(
     return viaje
 
 
+# ==========================================
+# ACTUALIZAR PRECIO DEL VIAJE
+# ==========================================
+
 @transaction.atomic
 def actualizar_precio_viaje(
     viaje_id,
     pasajero,
     nueva_tarifa,
 ):
+    bloquear_cuenta_pasajero(pasajero)
+
     pasajero = (
         Pasajero.objects
         .select_for_update()
@@ -892,6 +1014,7 @@ def actualizar_precio_viaje(
             )
             .get(pk=viaje_id)
         )
+
     except Viaje.DoesNotExist:
         raise ValidationError(
             "El viaje solicitado no existe."
@@ -915,6 +1038,10 @@ def actualizar_precio_viaje(
         ).quantize(
             Decimal("0.01")
         )
+
+        if not nueva_tarifa.is_finite():
+            raise ValueError()
+
     except Exception:
         raise ValidationError(
             "Ingresa un precio válido."
@@ -932,6 +1059,7 @@ def actualizar_precio_viaje(
     )
 
     if precio_actual is not None:
+
         precio_actual = Decimal(
             str(precio_actual)
         ).quantize(
@@ -945,6 +1073,7 @@ def actualizar_precio_viaje(
             )
 
     # Regla mínima para Mototaxi.
+
     if (
         viaje.tipo_vehiculo
         and viaje.tipo_vehiculo.codigo.lower()

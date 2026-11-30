@@ -7,7 +7,10 @@ from django.db import (  # pyright: ignore[reportMissingModuleSource]
     close_old_connections,
     transaction,  # pyright: ignore[reportMissingModuleSource]
 )
-
+from apps.cuentas.permissions_modos import (
+    filtro_modo_zenda,
+    MODO_CONDUCTOR,
+)
 from App_taxi.models import (
     Conductor,
     DispositivoNotificacion,
@@ -187,19 +190,39 @@ def _enviar_nuevo_viaje_a_conductores(
             Conductor.objects
             .select_related("usuario")
             .filter(
+                filtro_modo_zenda(
+                    MODO_CONDUCTOR,
+                    prefijo="usuario__",
+                ),
+
                 activo=True,
+
+                habilitado_zenda=True,
+
                 estado_verificacion="aprobado",
+
                 usuario__isnull=False,
+
                 usuario__is_active=True,
+
                 usuario__dispositivos_notificacion__activo=True,
+
                 usuario__dispositivos_notificacion__origen=(
                     DispositivoNotificacion.ORIGEN_ZENDA
                 ),
+
                 asignaciones__activa=True,
-                asignaciones__vehiculo__estado_verificacion="aprobado",
+
+                asignaciones__vehiculo__estado_verificacion=(
+                    "aprobado"
+                ),
+
                 asignaciones__vehiculo__tipo_vehiculo=(
                     viaje.tipo_vehiculo
                 ),
+            )
+            .exclude(
+                usuario_id=viaje.pasajero.usuario_id,
             )
             .distinct()
         )
@@ -219,6 +242,17 @@ def _enviar_nuevo_viaje_a_conductores(
             if not conductor.usuario_id:
                 continue
 
+            # Consultar nuevamente el modo,
+            # por si cambió durante el envío.
+
+            conductor.usuario.refresh_from_db()
+
+            if (
+                not conductor.usuario.is_active
+                or conductor.usuario.modo_zenda_actual
+                != MODO_CONDUCTOR
+            ):
+                continue
             enviados += _enviar_notificacion_segura(
                 usuario=conductor.usuario,
                 titulo=titulo,

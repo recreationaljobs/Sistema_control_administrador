@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from django.conf import settings
+from django.conf import settings # type: ignore
 from django.contrib.auth.models import AbstractUser
 from django.core.exceptions import ValidationError
 from django.core.validators import MinValueValidator, MaxValueValidator
@@ -83,6 +83,67 @@ class Usuario(AbstractUser):
             upload_to="perfiles/%Y/%m/",
             blank=True,
             null=True,
+        )
+
+        # ==========================================
+    # MODOS DE USUARIO ZENDA
+    # ==========================================
+
+    MODO_PASAJERO = "pasajero"
+    MODO_CONDUCTOR = "taxista"
+
+    MODOS_ZENDA = [
+        (MODO_PASAJERO, "Pasajero"),
+        (MODO_CONDUCTOR, "Conductor"),
+    ]
+
+    modo_zenda = models.CharField(
+        max_length=20,
+        choices=MODOS_ZENDA,
+        blank=True,
+        null=True,
+        default=None,
+        db_index=True,
+        help_text=(
+            "Indica el modo activo del usuario "
+            "en la aplicación móvil Zenda."
+        ),
+    )
+
+    @property
+    def modo_zenda_actual(self):
+        if self.modo_zenda in (
+            self.MODO_PASAJERO,
+            self.MODO_CONDUCTOR,
+        ):
+            return self.modo_zenda
+
+        codigo_rol = (
+            self.rol.codigo
+            if self.rol_id
+            else None
+        )
+
+        if codigo_rol in (
+            self.MODO_PASAJERO,
+            self.MODO_CONDUCTOR,
+        ):
+            return codigo_rol
+
+        return None
+
+    @property
+    def tiene_perfil_pasajero(self):
+        return hasattr(
+            self,
+            "perfil_pasajero",
+        )
+
+    @property
+    def tiene_perfil_conductor(self):
+        return hasattr(
+            self,
+            "perfil_conductor",
         )
 
     class Meta:

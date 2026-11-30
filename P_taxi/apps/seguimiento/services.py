@@ -16,6 +16,11 @@ from .models import (
     EstadoConductorTiempoReal,
 )
 
+from App_taxi.models import (
+    AsignacionVehiculo,
+    Conductor,
+    Usuario,
+)
 
 
 ESTADOS_CONDUCTOR_EN_VIAJE = [
@@ -26,9 +31,44 @@ ESTADOS_CONDUCTOR_EN_VIAJE = [
 ]
 
 
-def obtener_conductor_habilitado(
-    usuario,
-):
+def obtener_conductor_habilitado(usuario):
+    # ==========================================
+    # VALIDAR CUENTA
+    # ==========================================
+
+    if (
+        not usuario
+        or not usuario.is_authenticated
+        or not usuario.is_active
+    ):
+        raise ValidationError(
+            "La cuenta no está habilitada."
+        )
+
+    if (
+        not usuario.rol_id
+        or not usuario.rol.activo
+        or usuario.rol.codigo
+        not in ("pasajero", "taxista")
+    ):
+        raise ValidationError(
+            "Esta cuenta no puede utilizar Zenda."
+        )
+
+    # ==========================================
+    # VALIDAR MODO ACTIVO
+    # ==========================================
+
+    if usuario.modo_zenda_actual != "taxista":
+        raise ValidationError(
+            "Debes cambiar al modo conductor "
+            "para realizar esta operación."
+        )
+
+    # ==========================================
+    # VALIDAR PERFIL CONDUCTOR
+    # ==========================================
+
     conductor = (
         Conductor.objects
         .select_related("usuario")
@@ -36,6 +76,7 @@ def obtener_conductor_habilitado(
             usuario=usuario,
             estado_verificacion="aprobado",
             activo=True,
+            habilitado_zenda=True,
         )
         .first()
     )
@@ -46,15 +87,17 @@ def obtener_conductor_habilitado(
             "aprobado y activo."
         )
 
+    # ==========================================
+    # VALIDAR VEHICULO ASIGNADO
+    # ==========================================
+
     asignacion = (
         AsignacionVehiculo.objects
         .select_related("vehiculo")
         .filter(
             conductor=conductor,
             activa=True,
-            vehiculo__estado_verificacion=(
-                "aprobado"
-            ),
+            vehiculo__estado_verificacion="aprobado",
         )
         .first()
     )
@@ -66,17 +109,29 @@ def obtener_conductor_habilitado(
         )
 
     return conductor
-
+def bloquear_usuario_seguimiento(usuario):
+    return (
+        Usuario.objects
+        .select_for_update()
+        .get(pk=usuario.pk)
+    )
 
 @transaction.atomic
 def cambiar_disponibilidad(
     usuario,
     disponible,
 ):
+    # Bloquear primero el usuario.
+    usuario = bloquear_usuario_seguimiento(
+        usuario
+    )
+
+    # Validar el modo actualizado.
     conductor = obtener_conductor_habilitado(
         usuario
     )
 
+    # Bloquear después el conductor.
     conductor = (
         Conductor.objects
         .select_for_update()
@@ -134,6 +189,14 @@ def actualizar_ubicacion(
     velocidad_kmh=None,
     rumbo_grados=None,
 ):
+    # ==========================================
+    # BLOQUEAR CUENTA Y VALIDAR MODO
+    # ==========================================
+
+    usuario = bloquear_usuario_seguimiento(
+        usuario
+    )
+
     conductor = obtener_conductor_habilitado(
         usuario
     )
@@ -143,6 +206,10 @@ def actualizar_ubicacion(
         .select_for_update()
         .get(pk=conductor.pk)
     )
+
+    # ==========================================
+    # CONSULTAR VIAJE ACTIVO
+    # ==========================================
 
     viaje_actual = (
         Viaje.objects
@@ -155,6 +222,10 @@ def actualizar_ubicacion(
         .first()
     )
 
+    # ==========================================
+    # ACTUALIZAR ESTADO
+    # ==========================================
+
     estado, _ = (
         EstadoConductorTiempoReal.objects
         .get_or_create(
@@ -164,13 +235,17 @@ def actualizar_ubicacion(
 
     estado.en_linea = True
     estado.viaje_actual = viaje_actual
+
     estado.latitud = latitud
     estado.longitud = longitud
+
     estado.precision_metros = (
         precision_metros
     )
+
     estado.velocidad_kmh = velocidad_kmh
     estado.rumbo_grados = rumbo_grados
+
     estado.ultima_conexion = timezone.now()
     estado.ultima_ubicacion = timezone.now()
 

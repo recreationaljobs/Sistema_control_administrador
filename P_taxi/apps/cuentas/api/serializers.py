@@ -1050,3 +1050,220 @@ class FotoPerfilSerializer(serializers.Serializer):
             )
 
         return foto
+
+
+class ActualizarPerfilConductorSerializer(
+    serializers.Serializer
+):
+    nombres = serializers.CharField(
+        max_length=150,
+        required=False,
+    )
+
+    apellidos = serializers.CharField(
+        max_length=150,
+        required=False,
+    )
+
+    telefono = serializers.CharField(
+        max_length=20,
+        required=False,
+    )
+
+    email = serializers.EmailField(
+        max_length=254,
+        required=False,
+        allow_blank=True,
+    )
+
+    def validate_nombres(self, value):
+        value = value.strip()
+
+        if len(value) < 2:
+            raise serializers.ValidationError(
+                "Ingresa un nombre válido."
+            )
+
+        return value
+
+    def validate_apellidos(self, value):
+        value = value.strip()
+
+        if len(value) < 2:
+            raise serializers.ValidationError(
+                "Ingresa un apellido válido."
+            )
+
+        return value
+
+    def validate_telefono(self, value):
+        from App_taxi.models import Usuario, Conductor
+        from django.db.models import Q
+        import re
+
+        value = value.strip()
+
+        if not re.fullmatch(
+            r"\+?[0-9 ()-]+",
+            value,
+        ):
+            raise serializers.ValidationError(
+                "Ingresa un teléfono válido."
+            )
+
+        numeros = "".join(
+            caracter
+            for caracter in value
+            if caracter.isdigit()
+        )
+
+        if not 8 <= len(numeros) <= 15:
+            raise serializers.ValidationError(
+                "El teléfono debe tener entre "
+                "8 y 15 dígitos."
+            )
+
+        telefono = (
+            f"+{numeros}"
+            if value.startswith("+")
+            else numeros
+        )
+
+        existe_usuario = (
+            Usuario.objects
+            .exclude(pk=self.instance.usuario_id)
+            .filter(
+                Q(username=telefono)
+                | Q(telefono=telefono)
+            )
+            .exists()
+        )
+
+        existe_conductor = (
+            Conductor.objects
+            .exclude(pk=self.instance.pk)
+            .filter(telefono=telefono)
+            .exists()
+        )
+
+        if existe_usuario or existe_conductor:
+            raise serializers.ValidationError(
+                "Este teléfono ya está registrado."
+            )
+
+        return telefono
+
+    def validate_email(self, value):
+        from App_taxi.models import Usuario
+
+        email = value.strip().lower()
+
+        if not email:
+            return ""
+
+        existe = (
+            Usuario.objects
+            .exclude(pk=self.instance.usuario_id)
+            .filter(email__iexact=email)
+            .exists()
+        )
+
+        if existe:
+            raise serializers.ValidationError(
+                "Este correo electrónico "
+                "ya está registrado."
+            )
+
+        return email
+
+    def update(self, instance, validated_data):
+        from App_taxi.models import Usuario, Conductor
+        from django.db import transaction
+
+        with transaction.atomic():
+            usuario = (
+                Usuario.objects
+                .select_for_update()
+                .get(pk=instance.usuario_id)
+            )
+
+            conductor = (
+                Conductor.objects
+                .select_for_update()
+                .get(pk=instance.pk)
+            )
+
+            campos_usuario = []
+            campos_conductor = []
+
+            # NOMBRES
+
+            if "nombres" in validated_data:
+                nombres = validated_data["nombres"]
+
+                usuario.first_name = nombres
+                conductor.nombre = nombres
+
+                campos_usuario.append("first_name")
+                campos_conductor.append("nombre")
+
+            # APELLIDOS
+
+            if "apellidos" in validated_data:
+                apellidos = validated_data["apellidos"]
+
+                usuario.last_name = apellidos
+                conductor.apellido = apellidos
+
+                campos_usuario.append("last_name")
+                campos_conductor.append("apellido")
+
+            # TELEFONO
+
+            if "telefono" in validated_data:
+                telefono = validated_data["telefono"]
+                telefono_anterior = usuario.telefono
+
+                # Volver a comprobar duplicados.
+                self.validate_telefono(telefono)
+
+                usuario.telefono = telefono
+                conductor.telefono = telefono
+
+                campos_usuario.append("telefono")
+                campos_conductor.append("telefono")
+
+                # Solo modificar username cuando
+                # corresponde al teléfono anterior.
+
+                if usuario.username == telefono_anterior:
+                    usuario.username = telefono
+
+                    campos_usuario.append("username")
+
+            # CORREO ELECTRONICO
+
+            if "email" in validated_data:
+                email = validated_data["email"]
+
+                self.validate_email(email)
+
+                usuario.email = email
+
+                campos_usuario.append("email")
+
+            # GUARDAR INFORMACION
+
+            if campos_usuario:
+                usuario.save(
+                    update_fields=campos_usuario,
+                )
+
+            if campos_conductor:
+                conductor.save(
+                    update_fields=campos_conductor,
+                )
+
+            conductor.usuario = usuario
+
+            return conductor
