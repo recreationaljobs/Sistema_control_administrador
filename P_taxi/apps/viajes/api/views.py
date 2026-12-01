@@ -21,7 +21,7 @@ from decimal import (
     Decimal,
     ROUND_HALF_UP,
 )
-
+from rest_framework.exceptions import PermissionDenied
 from ..models import (
     CalificacionViaje,
     Viaje,
@@ -60,7 +60,11 @@ from .serializers import (
     ViajeDisponibleSerializer,
     ViajeSerializer,
 )
-
+from apps.cuentas.permissions_modos import (
+    validar_cuenta_zenda,
+    obtener_pasajero_zenda,
+    obtener_conductor_zenda,
+)
 
 def obtener_viaje_detallado(
     viaje_id,
@@ -559,30 +563,43 @@ class MiViajeActivoView(APIView):
     ]
 
     def get(self, request):
-        pasajero = (
-            Pasajero.objects
-            .filter(
-                usuario=request.user
-            )
-            .first()
+
+        # ==========================================
+        # VALIDAR CUENTA Y MODO ACTUAL
+        # ==========================================
+
+        usuario = validar_cuenta_zenda(
+            request.user
         )
 
-        conductor = (
-            Conductor.objects
-            .filter(
-                usuario=request.user
-            )
-            .first()
-        )
+        modo_actual = usuario.modo_zenda_actual
 
-        if pasajero:
+        # ==========================================
+        # MODO PASAJERO
+        # ==========================================
+
+        if modo_actual == "pasajero":
+
+            pasajero = obtener_pasajero_zenda(
+                usuario
+            )
+
             filtros_propietario = {
                 "pasajero": pasajero,
             }
 
             tipo_cuenta = "pasajero"
 
-        elif conductor:
+        # ==========================================
+        # MODO CONDUCTOR
+        # ==========================================
+
+        elif modo_actual == "taxista":
+
+            conductor = obtener_conductor_zenda(
+                usuario
+            )
+
             filtros_propietario = {
                 "conductor": conductor,
             }
@@ -590,15 +607,14 @@ class MiViajeActivoView(APIView):
             tipo_cuenta = "conductor"
 
         else:
-            return Response(
-                {
-                    "detail": (
-                        "La cuenta no tiene perfil "
-                        "de pasajero ni conductor."
-                    )
-                },
-                status=status.HTTP_404_NOT_FOUND,
+            raise PermissionDenied(
+                "El modo actual de la cuenta "
+                "no es válido para consultar viajes."
             )
+
+        # ==========================================
+        # CONSULTAR VIAJE ACTIVO
+        # ==========================================
 
         viaje = (
             Viaje.objects
@@ -611,9 +627,7 @@ class MiViajeActivoView(APIView):
                 "sucursal",
             )
             .filter(
-                estado__in=(
-                    ESTADOS_VIAJE_ACTIVO
-                ),
+                estado__in=ESTADOS_VIAJE_ACTIVO,
                 **filtros_propietario,
             )
             .order_by(
@@ -622,12 +636,18 @@ class MiViajeActivoView(APIView):
             .first()
         )
 
+        # ==========================================
+        # RESPUESTA
+        # ==========================================
+
         return Response(
             {
                 "tipo_cuenta": tipo_cuenta,
+
                 "tiene_viaje_activo": (
                     viaje is not None
                 ),
+
                 "viaje": (
                     ViajeSerializer(viaje).data
                     if viaje
@@ -636,7 +656,6 @@ class MiViajeActivoView(APIView):
             },
             status=status.HTTP_200_OK,
         )
-
 
 class ActualizarPrecioViajePasajeroView(
     APIView
